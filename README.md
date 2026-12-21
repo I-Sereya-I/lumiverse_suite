@@ -234,3 +234,7 @@ the suite, then replaces `repo/` with same-volume renames and rollback. It does
 not overlay the live destination recursively or deploy module-specific targets.
 After copying an update, rebuild, restart the host to resync the manifest and
 permissions, then hard refresh.
+
+## License
+
+Lumiverse Suite is source-available under the [Lumiverse Suite Community License](LICENSE.md), which is adapted from the Lumiverse Community License v2.1. You may use and modify it for personal, academic, and non-profit purposes. Redistribution, public hosting, commercial use, government use, and AI/ML training are not allowed without written permission, and improvements must be contributed back. Lumiverse Suite is an unofficial community extension and is not affiliated with or endorsed by the Lumiverse project.
