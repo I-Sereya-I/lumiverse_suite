@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { JSDOM } from 'jsdom'
 
 import { createLoreIndicatorModule } from '../../src/modules/lore_indicator'
-import { LORE_INDICATOR_SETTINGS_KEY } from '../../src/modules/lore_indicator/settings-model'
+import { LORE_INDICATOR_RENDERER_KEY, LORE_INDICATOR_SETTINGS_KEY } from '../../src/modules/lore_indicator/settings-model'
 import type { SuiteModuleContext } from '../../src/suite'
 import type { SuiteSettingsAPI } from '../../src/shared/settings'
 
@@ -22,7 +22,7 @@ beforeEach(() => { dom = new JSDOM('<!doctype html><html><body><div data-spindle
 afterEach(() => dom.window.close())
 
 function harness() {
-  const values = new Map<string, unknown>([[LORE_INDICATOR_SETTINGS_KEY, { enabled: true, variant: 'v2-compact' }]])
+  const values = new Map<string, unknown>([[LORE_INDICATOR_SETTINGS_KEY, { enabled: true, variant: 'v2-compact' }], [LORE_INDICATOR_RENDERER_KEY, 'core']])
   let privateWatch: Listener | undefined
   let coreWatch: Listener | undefined
   const writes: unknown[] = []

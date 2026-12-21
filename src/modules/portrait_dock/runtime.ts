@@ -1,10 +1,24 @@
 import type { PortraitDockMode, PortraitDockSettings, PortraitViewModel } from './types'
+import {
+  fitPortraitSize,
+  portraitBounds,
+  resolvePortraitRatio,
+  type PortraitFitMode,
+  type PortraitNaturalSize,
+} from './geometry'
+import { createPortraitIcon, type PortraitIconName } from './icons'
 
 export interface PortraitDockRuntimeOptions {
   readonly root: HTMLElement
   readonly settings: PortraitDockSettings
   readonly onSettingsChange: (settings: PortraitDockSettings) => void
+  /** Layout-px viewport. Bounds the fits requested from the controls and the size menu. */
   readonly availableSize?: () => { readonly width: number; readonly height: number } | undefined
+  /**
+   * Called once a loaded image's natural size is recorded (or its load fails) so the renderer can
+   * re-fit. The runtime never persists a fit on load; that fit is transient, as in core.
+   */
+  readonly onNaturalSize?: () => void
   readonly document?: Document
 }
 
@@ -37,62 +51,17 @@ function cloneSettings(settings: PortraitDockSettings): PortraitDockSettings {
 function cloneViewModel(viewModel: PortraitViewModel | null): PortraitViewModel | null {
   return viewModel ? { ...viewModel } : null
 }
+
 interface LoadedImageDimensions {
   readonly key: string
   readonly naturalWidth: number
   readonly naturalHeight: number
 }
 
-interface PortraitDockSize {
-  readonly width: number
-  readonly height: number
-}
-
-type FitMode = 'natural' | 'available' | 'smaller'
-
-function fitAspectSize(
-  naturalWidth: number,
-  naturalHeight: number,
-  settings: PortraitDockSettings,
-  fitMode: FitMode,
-  availableSize: { readonly width: number; readonly height: number } | undefined,
-): PortraitDockSize {
-  const sourceWidth = finite(naturalWidth, 0)
-  const sourceHeight = finite(naturalHeight, 0)
-  if (sourceWidth <= 0 || sourceHeight <= 0) {
-    return {
-      width: nonNegative(settings.rect.width, settings.minWidth),
-      height: nonNegative(settings.rect.height, settings.minHeight),
-    }
-  }
-
-  const margin = 24
-  const availableWidth = availableSize
-    ? Math.max(0, finite(availableSize.width, 0) - margin)
-    : Number.POSITIVE_INFINITY
-  const availableHeight = availableSize
-    ? Math.max(0, finite(availableSize.height, 0) - margin)
-    : Number.POSITIVE_INFINITY
-  const maxWidth = Math.min(nonNegative(settings.maxWidth, sourceWidth), availableWidth)
-  const maxHeight = Math.min(nonNegative(settings.maxHeight, sourceHeight), availableHeight)
-  const maxScale = Math.max(0, Math.min(maxWidth / sourceWidth, maxHeight / sourceHeight))
-  const desiredScale = fitMode === 'available' ? maxScale : fitMode === 'smaller' ? 0.72 : 1
-  const scale = Math.max(0, Math.min(maxScale, desiredScale))
-
-  return {
-    width: sourceWidth * scale,
-    height: sourceHeight * scale,
-  }
-}
-
-function rectWithSize(settings: PortraitDockSettings, size: PortraitDockSize): PortraitDockSettings['rect'] {
-  return { ...settings.rect, width: size.width, height: size.height }
-}
-
 function modeLabel(mode: PortraitDockMode): string {
-  if (mode === 'side-left') return 'Left side'
-  if (mode === 'side-right') return 'Right side'
-  return 'Floating'
+  if (mode === 'side-left') return 'Dock left'
+  if (mode === 'side-right') return 'Dock right'
+  return 'Float / undock'
 }
 
 function actionElement(target: EventTarget | null, root: HTMLElement): HTMLElement | undefined {
@@ -121,9 +90,8 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
   let renderedImageKey: string | null = null
   const naturalImageCache = new Map<string, LoadedImageDimensions>()
   let loadedImage: LoadedImageDimensions | null = null
-  let originalFitImageKey: string | null = null
   let destroyed = false
-  let fitMode: FitMode = settings.openAtOriginalSize ? 'natural' : 'available'
+  let fitMode: PortraitFitMode = settings.openAtOriginalSize ? 'natural' : 'available'
 
   root.replaceChildren()
   root.dataset.lumiverseModule = MODULE_ID
@@ -134,13 +102,6 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
   surface.className = 'portrait-dock__surface'
   surface.setAttribute('role', 'dialog')
   surface.setAttribute('aria-label', 'Portrait dock')
-
-  const backdrop = document.createElement('div')
-  backdrop.className = 'portrait-dock__backdrop'
-  backdrop.dataset.role = 'backdrop'
-  backdrop.dataset.portraitAction = 'close'
-  backdrop.dataset.action = 'close'
-  backdrop.setAttribute('aria-hidden', 'true')
 
   const header = document.createElement('header')
   header.className = 'portrait-dock__header'
@@ -156,36 +117,38 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
   controls.setAttribute('role', 'toolbar')
   controls.setAttribute('aria-label', 'Portrait dock controls')
 
-  const makeActionButton = (label: string, action: string, text: string): HTMLButtonElement => {
+  const makeControl = (label: string, action: string): HTMLButtonElement => {
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'portrait-dock__control'
     button.dataset.portraitAction = action
     button.dataset.action = action
     button.setAttribute('aria-label', label)
-    button.textContent = text
+    button.title = label
     return button
   }
 
-  const closeButton = makeActionButton('Close portrait dock', 'close', 'X')
-  const pinButton = makeActionButton('Pin portrait dock', 'pin', 'Pin')
-  const naturalSizeButton = makeActionButton('Use natural portrait size', 'fit-to-natural', '1x')
-  const availableSizeButton = makeActionButton('Fit portrait dock to available space', 'fit-to-available', 'Fit')
-  const smallerSizeButton = makeActionButton('Fit portrait dock to 72 percent size', 'fit-to-smaller', '-')
-
-  const modeControls = document.createElement('div')
-  modeControls.className = 'portrait-dock__modes'
-  modeControls.setAttribute('role', 'group')
-  modeControls.setAttribute('aria-label', 'Portrait dock mode')
-  const modeButtons = MODES.map(mode => {
-    const button = makeActionButton(`Use ${modeLabel(mode).toLowerCase()} portrait dock`, 'mode', modeLabel(mode))
-    button.dataset.mode = mode
-    button.dataset.modeOption = mode
-    modeControls.append(button)
-    return button
-  })
-
-  controls.append(closeButton, pinButton, naturalSizeButton, availableSizeButton, smallerSizeButton, modeControls)
+  // Core's control set and order: pin, aspect lock, float/dock, fit smaller, 1x, fit available, close.
+  const pinButton = makeControl('Pin portrait dock', 'pin')
+  const aspectButton = makeControl('Lock portrait aspect ratio', 'aspect-lock')
+  const floatButton = makeControl('Float portrait over chat and dialogs', 'float')
+  const smallerButton = makeControl('Fit portrait dock to 72 percent size', 'fit-to-smaller')
+  const naturalButton = makeControl('Use natural portrait size', 'fit-to-natural')
+  const naturalLabel = document.createElement('span')
+  naturalLabel.setAttribute('aria-hidden', 'true')
+  naturalLabel.textContent = '1x'
+  naturalButton.append(naturalLabel)
+  const availableButton = makeControl('Fit portrait dock to available space', 'fit-to-available')
+  const closeButton = makeControl('Close portrait dock', 'close')
+  controls.append(
+    pinButton,
+    aspectButton,
+    floatButton,
+    smallerButton,
+    naturalButton,
+    availableButton,
+    closeButton,
+  )
   header.append(name, controls)
 
   const figure = document.createElement('figure')
@@ -211,6 +174,7 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
   caption.className = 'portrait-dock__caption'
   figure.append(image, placeholder, caption)
 
+  // Right-click menu: the size fits and the placement choices core keeps in its context menu.
   const sizeMenu = document.createElement('div')
   sizeMenu.className = 'portrait-dock__size-menu'
   sizeMenu.dataset.portraitSizeMenu = 'true'
@@ -218,17 +182,27 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
   sizeMenu.setAttribute('role', 'menu')
   sizeMenu.setAttribute('aria-label', 'Portrait size')
   sizeMenu.hidden = true
-  const sizeMenuButtons = ([
-    ['Use natural size', 'fit-to-natural'],
-    ['Fit to available space', 'fit-to-available'],
-    ['Use 72 percent size', 'fit-to-smaller'],
-  ] as const).map(([label, action]) => {
-    const button = makeActionButton(label, action, label)
+
+  const makeMenuItem = (label: string, action: string, mode?: PortraitDockMode): HTMLButtonElement => {
+    const button = makeControl(label, action)
     button.className = 'portrait-dock__size-menu-item'
     button.setAttribute('role', 'menuitem')
-    sizeMenu.append(button)
+    if (mode) {
+      button.dataset.mode = mode
+      button.dataset.modeOption = mode
+    }
     return button
-  })
+  }
+
+  const sizeMenuButtons = [
+    makeMenuItem('Use natural size', 'fit-to-natural'),
+    makeMenuItem('Fit to available space', 'fit-to-available'),
+    makeMenuItem('Use 72 percent size', 'fit-to-smaller'),
+  ]
+  const modeMenuButtons = MODES.map(mode => makeMenuItem(modeLabel(mode), 'mode', mode))
+  const menuDivider = document.createElement('div')
+  menuDivider.setAttribute('role', 'separator')
+  sizeMenu.append(...sizeMenuButtons, menuDivider, ...modeMenuButtons)
 
   const resizeHandles = document.createElement('div')
   resizeHandles.className = 'portrait-dock__resize-handles'
@@ -245,11 +219,19 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
     return handle
   })
 
-  surface.append(backdrop, header, figure, sizeMenu, resizeHandles)
+  surface.append(header, figure, sizeMenu, resizeHandles)
   root.append(surface)
+
+  const setIcon = (button: HTMLElement, icon: PortraitIconName, size: number): void => {
+    const key = `${icon}:${size}`
+    if (button.dataset.icon === key) return
+    button.dataset.icon = key
+    button.replaceChildren(createPortraitIcon(document, icon, size))
+  }
 
   const applySettings = (): void => {
     const mode = settings.mode
+    const iconSize = nonNegative(settings.hoverControlSize, 0)
     root.dataset.enabled = String(settings.enabled)
     root.dataset.mode = mode
     root.dataset.open = String(settings.open)
@@ -260,30 +242,26 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
     root.dataset.snapToEdge = String(settings.snapToEdge)
     root.dataset.hoverControls = String(settings.hoverControls)
     root.dataset.aspectRatioLocked = String(settings.aspectRatioLocked)
-    root.dataset.hoverControlSize = String(nonNegative(settings.hoverControlSize, 0))
+    root.dataset.hoverControlSize = String(iconSize)
     if (mode === 'floating') root.dataset.dockRequest = 'floating'
     else delete root.dataset.dockRequest
 
     surface.dataset.mode = mode
     surface.dataset.open = String(settings.open)
     surface.dataset.pinned = String(settings.pinned)
-    backdrop.hidden = !settings.open
 
     const rect = settings.rect
     const x = finite(rect.x, 0)
     const y = finite(rect.y, 0)
     const width = nonNegative(rect.width, settings.minWidth)
     const height = nonNegative(rect.height, settings.minHeight)
+    // Placement reads these variables: body placements position with them, side placements use
+    // width, height and the lane y. Min and max are enforced in layout px by the geometry module.
     root.style.setProperty('--portrait-dock-x', `${x}px`)
     root.style.setProperty('--portrait-dock-y', `${y}px`)
     root.style.setProperty('--portrait-dock-width', `${width}px`)
     root.style.setProperty('--portrait-dock-height', `${height}px`)
     root.style.setProperty('--portrait-dock-hover-control-size', pixels(settings.hoverControlSize, 0))
-    root.style.setProperty('--portrait-dock-control-size', pixels(settings.hoverControlSize, 0))
-    root.style.minWidth = `min(${pixels(settings.minWidth, 0)}, calc(var(--portrait-dock-viewport-width) - 16px))`
-    root.style.minHeight = `min(${pixels(settings.minHeight, 0)}, calc(var(--portrait-dock-viewport-height) - 16px))`
-    root.style.maxWidth = `min(${pixels(settings.maxWidth, width)}, calc(var(--portrait-dock-viewport-width) - 16px))`
-    root.style.maxHeight = `min(${pixels(settings.maxHeight, height)}, calc(var(--portrait-dock-viewport-height) - 16px))`
     if (mode === 'floating') {
       root.style.left = `${x}px`
       root.style.top = `${y}px`
@@ -296,16 +274,41 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
       root.style.removeProperty('height')
     }
 
-    pinButton.textContent = settings.pinned ? 'Unpin' : 'Pin'
-    pinButton.setAttribute('aria-label', settings.pinned ? 'Unpin portrait dock' : 'Pin portrait dock')
-    pinButton.setAttribute('aria-pressed', String(settings.pinned))
-    naturalSizeButton.setAttribute('aria-pressed', String(fitMode === 'natural'))
-    naturalSizeButton.dataset.active = String(fitMode === 'natural')
-    availableSizeButton.setAttribute('aria-pressed', String(fitMode === 'available'))
-    availableSizeButton.dataset.active = String(fitMode === 'available')
-    smallerSizeButton.setAttribute('aria-pressed', String(fitMode === 'smaller'))
-    smallerSizeButton.dataset.active = String(fitMode === 'smaller')
-    for (const button of modeButtons) {
+    // Core hides the whole control strip when hover controls are off; the size menu stays reachable.
+    controls.hidden = !settings.hoverControls
+
+    const pinned = settings.pinned
+    pinButton.setAttribute('aria-label', pinned ? 'Unpin portrait dock' : 'Pin portrait dock')
+    pinButton.title = pinButton.getAttribute('aria-label') ?? ''
+    pinButton.setAttribute('aria-pressed', String(pinned))
+    setIcon(pinButton, pinned ? 'pin' : 'pin-off', iconSize)
+
+    const aspectLocked = settings.aspectRatioLocked
+    aspectButton.setAttribute('aria-label', aspectLocked ? 'Unlock portrait aspect ratio' : 'Lock portrait aspect ratio')
+    aspectButton.title = aspectButton.getAttribute('aria-label') ?? ''
+    aspectButton.setAttribute('aria-pressed', String(aspectLocked))
+    aspectButton.dataset.active = String(aspectLocked)
+    setIcon(aspectButton, aspectLocked ? 'lock-keyhole' : 'ratio', iconSize)
+
+    const floating = mode === 'floating'
+    const floatLabel = floating
+      ? `Dock portrait ${settings.defaultDockSide}`
+      : 'Float portrait over chat and dialogs'
+    floatButton.setAttribute('aria-label', floatLabel)
+    floatButton.title = floatLabel
+    setIcon(floatButton, floating ? 'panel-right' : 'picture-in-picture-2', iconSize)
+
+    setIcon(smallerButton, 'minimize-2', iconSize)
+    smallerButton.setAttribute('aria-pressed', String(fitMode === 'smaller'))
+    smallerButton.dataset.active = String(fitMode === 'smaller')
+    naturalButton.setAttribute('aria-pressed', String(fitMode === 'natural'))
+    naturalButton.dataset.active = String(fitMode === 'natural')
+    setIcon(availableButton, 'maximize-2', iconSize)
+    availableButton.setAttribute('aria-pressed', String(fitMode === 'available'))
+    availableButton.dataset.active = String(fitMode === 'available')
+    setIcon(closeButton, 'x', iconSize)
+
+    for (const button of modeMenuButtons) {
       const selected = button.dataset.mode === mode
       button.setAttribute('aria-pressed', String(selected))
       button.dataset.active = String(selected)
@@ -378,23 +381,24 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
     naturalImageCache.set(dimensions.key, dimensions)
     return dimensions
   }
-  const applyFit = (nextFitMode: FitMode): void => {
-    const imageKey = viewModel?.imageUrl.trim() || null
-    const dimensions = imageKey && loadedImage && loadedImage.key === imageKey
-      ? loadedImage
-      : { naturalWidth: settings.rect.width, naturalHeight: settings.rect.height }
+
+  const naturalForCurrentImage = (): PortraitNaturalSize | null => {
+    const key = viewModel?.imageUrl.trim() || null
+    if (!key || !loadedImage || loadedImage.key !== key) return null
+    return { width: loadedImage.naturalWidth, height: loadedImage.naturalHeight }
+  }
+
+  /** Explicit user fits: the same geometry the renderer uses, bounded by the live viewport. */
+  const applyFit = (nextFitMode: PortraitFitMode): void => {
+    const natural = naturalForCurrentImage()
+    const ratioSource = natural ?? { width: settings.rect.width, height: settings.rect.height }
+    const bounds = portraitBounds(settings, readAvailableSize() ?? { width: 0, height: 0 })
+    const size = fitPortraitSize(resolvePortraitRatio(ratioSource), bounds, nextFitMode, natural)
     fitMode = nextFitMode
-    const size = fitAspectSize(
-      dimensions.naturalWidth,
-      dimensions.naturalHeight,
-      settings,
-      fitMode,
-      readAvailableSize(),
-    )
     emitSettings({
       ...settings,
-      rect: rectWithSize(settings, size),
-      openAtOriginalSize: fitMode === 'natural',
+      rect: { ...settings.rect, width: size.width, height: size.height },
+      openAtOriginalSize: nextFitMode === 'natural',
     })
     closeSizeMenu()
   }
@@ -412,6 +416,18 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
       emitSettings({ ...settings, pinned: !settings.pinned })
       return
     }
+    if (action === 'aspect-lock') {
+      emitSettings({ ...settings, aspectRatioLocked: !settings.aspectRatioLocked })
+      return
+    }
+    if (action === 'float') {
+      // Core's toggle: a docked portrait floats; a floating one returns to its default side.
+      const next: PortraitDockMode = settings.mode === 'floating'
+        ? (settings.defaultDockSide === 'left' ? 'side-left' : 'side-right')
+        : 'floating'
+      emitSettings({ ...settings, mode: next })
+      return
+    }
     if (action === 'fit-to-natural' || action === 'fit-to-available' || action === 'fit-to-smaller') {
       applyFit(action === 'fit-to-natural' ? 'natural' : action === 'fit-to-smaller' ? 'smaller' : 'available')
       return
@@ -421,6 +437,7 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
       if (MODES.includes(mode as PortraitDockMode) && mode !== settings.mode) {
         emitSettings({ ...settings, mode: mode as PortraitDockMode })
       }
+      closeSizeMenu()
     }
   }
 
@@ -446,31 +463,21 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
     const naturalWidth = finite(image.naturalWidth, 0)
     const naturalHeight = finite(image.naturalHeight, 0)
     if (naturalWidth <= 0 || naturalHeight <= 0) return
-    const existing = naturalImageCache.get(key)
-    loadedImage = existing ?? rememberNaturalDimensions({ key, naturalWidth, naturalHeight })
+    loadedImage = rememberNaturalDimensions({ key, naturalWidth, naturalHeight })
     image.dataset.naturalWidth = String(loadedImage.naturalWidth)
     image.dataset.naturalHeight = String(loadedImage.naturalHeight)
-    if (settings.openAtOriginalSize && originalFitImageKey !== key) {
-      originalFitImageKey = key
-      fitMode = 'natural'
-      const size = fitAspectSize(loadedImage.naturalWidth, loadedImage.naturalHeight, settings, fitMode, readAvailableSize())
-      emitSettings({
-        ...settings,
-        rect: rectWithSize(settings, size),
-        openAtOriginalSize: true,
-      })
-    }
+    options.onNaturalSize?.()
   }
 
   const onImageError = (): void => {
     if (destroyed || !viewModel) return
     imageFailed = true
     loadedImage = cachedDimensions(viewModel.imageUrl.trim())
-    originalFitImageKey = null
     closeSizeMenu()
     image.removeAttribute('data-natural-width')
     image.removeAttribute('data-natural-height')
     applyViewModel()
+    options.onNaturalSize?.()
   }
 
   root.addEventListener('click', onClick)
@@ -491,7 +498,6 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
       if (previousKey !== nextKey) {
         closeSizeMenu()
         loadedImage = cachedDimensions(nextKey)
-        originalFitImageKey = null
         renderedImageKey = null
         image.removeAttribute('data-natural-width')
         image.removeAttribute('data-natural-height')
@@ -540,16 +546,11 @@ export function createPortraitDockRuntime(options: PortraitDockRuntimeOptions): 
         'top',
         'width',
         'height',
-        'min-width',
-        'min-height',
-        'max-width',
-        'max-height',
         '--portrait-dock-x',
         '--portrait-dock-y',
         '--portrait-dock-width',
         '--portrait-dock-height',
         '--portrait-dock-hover-control-size',
-        '--portrait-dock-control-size',
       ]) root.style.removeProperty(property)
     },
   }

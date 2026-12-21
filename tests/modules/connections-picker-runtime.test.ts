@@ -1,11 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import { createConnectionsPickerModule } from '../../src/modules/connections_picker'
+import { CONNECTIONS_PICKER_SETTINGS_KEY } from '../../src/modules/connections_picker/settings-model'
+import { CONNECTIONS_PICKER_RENDERER_KEY } from '../../src/modules/connections_picker/suite-state'
 
 type Surface = { id: string; props: Record<string, unknown>; updates: Record<string, unknown>[]; destroys: number; commands: Set<(payload: unknown) => void> }
 type InputAction = { options: Record<string, unknown>; clicks: Set<() => void>; destroys: number }
 
+/**
+ * The renderer is pinned to `core` so these tests keep covering the host-surface
+ * path; the suite renderer has its own tests in connections-picker-suite-lifecycle.test.ts.
+ */
 function makeHarness(initial: unknown = { enabled: true, variant: 'A' }) {
-  let legacyWatch: ((value: unknown) => void) | undefined
+  const legacyWatchers = new Set<(value: unknown) => void>()
   let coreWatch: ((value: unknown) => void) | undefined
   const surfaces: Surface[] = []
   const actions: InputAction[] = []
@@ -22,9 +28,19 @@ function makeHarness(initial: unknown = { enabled: true, variant: 'A' }) {
         }
       },
     }, components: { mountHostSurface: (_root: unknown, id: string, props: Record<string, unknown>) => { const surface: Surface = { id, props: { ...props }, updates: [], destroys: 0, commands: new Set() }; surfaces.push(surface); return { update: (next: Record<string, unknown>) => { surface.updates.push(next); Object.assign(surface.props, next) }, destroy: () => { surface.destroys++ }, on: (event: string, listener: (payload: unknown) => void) => { if (event === 'command') surface.commands.add(listener); return () => surface.commands.delete(listener) } } } } },
-    settings: { get: async () => initial, set: async (_key: string, value: unknown) => { initial = value }, remove: async () => undefined, watch: (_key: string, listener: (value: unknown) => void) => { legacyWatch = listener; return () => { legacyWatch = undefined } }, core: { get: () => undefined, watch: (_key: string, listener: (value: unknown) => void) => { coreWatch = listener; return () => { coreWatch = undefined } }, list: () => [] } },
+    settings: {
+      get: async (key: string) => key === CONNECTIONS_PICKER_RENDERER_KEY ? 'core' : key === CONNECTIONS_PICKER_SETTINGS_KEY ? initial : undefined,
+      set: async (_key: string, value: unknown) => { initial = value },
+      remove: async () => undefined,
+      watch: (key: string, listener: (value: unknown) => void) => {
+        if (key !== CONNECTIONS_PICKER_SETTINGS_KEY) return () => undefined
+        legacyWatchers.add(listener)
+        return () => { legacyWatchers.delete(listener) }
+      },
+      core: { get: () => undefined, watch: (_key: string, listener: (value: unknown) => void) => { coreWatch = listener; return () => { coreWatch = undefined } }, list: () => [] },
+    },
   } as never
-  return { context, surfaces, actions, points, setLegacy: (v: unknown) => legacyWatch?.(v), setCore: (v: unknown) => coreWatch?.(v), emit: (s: Surface, p: unknown) => s.commands.forEach(listener => listener(p)), click: (action: InputAction) => action.clicks.forEach(listener => listener()) }
+  return { context, surfaces, actions, points, setLegacy: (v: unknown) => legacyWatchers.forEach(listener => listener(v)), setCore: (v: unknown) => coreWatch?.(v), emit: (s: Surface, p: unknown) => s.commands.forEach(listener => listener(p)), click: (action: InputAction) => action.clicks.forEach(listener => listener()) }
 }
 
 describe('connections picker canonical runtime', () => {

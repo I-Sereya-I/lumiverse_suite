@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 import { createPortraitDockModule } from '../../src/modules/portrait_dock'
 import {
   defaultPortraitDockSettings,
+  PORTRAIT_DOCK_RENDERER_KEY,
   PORTRAIT_DOCK_SETTINGS_KEY,
 } from '../../src/modules/portrait_dock/settings-model'
 import { buildSettingPath } from '../../src/shared/settings'
@@ -43,8 +44,22 @@ function settings(patch: Partial<PortraitDockSettings> = {}): PortraitDockSettin
   }
 }
 
-function createHarness(options: { saved?: unknown; canonical?: unknown; strictCore?: boolean; onMountHostSurface?: () => void } = {}) {
-  const values = new Map<string, unknown>([[PORTRAIT_DOCK_SETTINGS_KEY, options.saved ?? settings()]])
+/**
+ * These lifecycle cases exercise the core host-surface engine, so the harness
+ * pins `portrait_dock:renderer` to `core` unless a case asks otherwise. The
+ * Suite renderer is covered by `portrait-dock-suite-renderer.test.ts`.
+ */
+function createHarness(options: {
+  saved?: unknown
+  canonical?: unknown
+  strictCore?: boolean
+  renderer?: 'suite' | 'core'
+  onMountHostSurface?: () => void
+} = {}) {
+  const values = new Map<string, unknown>([
+    [PORTRAIT_DOCK_SETTINGS_KEY, options.saved ?? settings()],
+    [PORTRAIT_DOCK_RENDERER_KEY, options.renderer ?? 'core'],
+  ])
   let canonical = options.canonical
   const watchers = new Map<string, Set<Listener>>()
   const coreWatchers = new Set<Listener>()
@@ -60,7 +75,10 @@ function createHarness(options: { saved?: unknown; canonical?: unknown; strictCo
   const context = {
     moduleId: 'portrait_dock',
     settings: {
-      get: async <T>(key: string) => { privateGets += 1; return values.get(key) as T | undefined },
+      get: async <T>(key: string) => {
+        if (key === PORTRAIT_DOCK_SETTINGS_KEY) privateGets += 1
+        return values.get(key) as T | undefined
+      },
       set: async <T>(key: string, value: T) => {
         values.set(key, value)
         settingWrites.push({ key, value: structuredClone(value) })

@@ -160,7 +160,10 @@ export function createQuickToolbarHostAdapter(
 
 type SelectorReader = <T>(id: QuickToolbarSelectorId) => T
 
-/** Map an H2 UI projection to the toolbar button's pressed affordance. */
+/**
+ * Map an H2 UI projection to the toolbar button's pressed affordance. A selector that
+ * is missing or unreadable reads as "not pressed" rather than throwing inside render.
+ */
 export function isQuickToolbarSurfacePressed(
   ref: QuickToolbarSurfaceRef,
   read: SelectorReader,
@@ -168,24 +171,24 @@ export function isQuickToolbarSurfacePressed(
   switch (ref.kind) {
     case 'drawer_tab': {
       const state = read<QuickToolbarDrawerState>('ui.drawer')
-      return state.open === true && state.tabId === ref.id
+      return state?.open === true && state.tabId === ref.id
     }
     case 'settings_tab': {
       const state = read<QuickToolbarSettingsState>('ui.settings')
-      return state.open === true && state.view === ref.id
+      return state?.open === true && state.view === ref.id
     }
     case 'modal': {
       const state = read<QuickToolbarModalState>('ui.activeModal')
-      return state.activeModal === ref.id
+      return state?.activeModal === ref.id
     }
     case 'command':
       if (ref.id.startsWith('panel-')) {
         const state = read<QuickToolbarDrawerState>('ui.drawer')
-        return state.open === true && state.tabId === ref.id.slice('panel-'.length)
+        return state?.open === true && state.tabId === ref.id.slice('panel-'.length)
       }
       if (ref.id.startsWith('settings-')) {
         const state = read<QuickToolbarSettingsState>('ui.settings')
-        return state.open === true && state.view === ref.id.slice('settings-'.length)
+        return state?.open === true && state.view === ref.id.slice('settings-'.length)
       }
       return false
     default:

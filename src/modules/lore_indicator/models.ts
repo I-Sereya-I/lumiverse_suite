@@ -1,5 +1,10 @@
 export type LoreIndicatorVariant = 'v2-compact' | 'v4-bottom-strip' | 'v5-command-palette'
-export type LoreActivationOrigin = 'constant' | 'sticky' | 'keyword' | 'vector'
+/**
+ * `unknown` means the payload did not record which trigger fired (for example the
+ * core WORLD_INFO_ACTIVATED rows that only carry `source`). It is rendered neutrally
+ * and is never presented as a vector activation.
+ */
+export type LoreActivationOrigin = 'constant' | 'sticky' | 'keyword' | 'vector' | 'unknown'
 export type LoreIndicatorBookDisplay = 'grouped' | 'first-only' | 'markers'
 export type LoreIndicatorGroupBy = 'lorebook' | 'type' | 'none'
 export type LoreIndicatorMetadata = 'book' | 'type' | 'tokens' | 'trigger' | 'position' | 'depth' | 'priority' | 'recursion'
@@ -36,6 +41,7 @@ export type LoreActivationProvenance =
       exactMatch?: { configuredPattern: string; source: LoreActivationLocator }
     }
   | { origin: 'vector' }
+  | { origin: 'unknown' }
 
 export interface LoreEntryMetadata {
   position?: number

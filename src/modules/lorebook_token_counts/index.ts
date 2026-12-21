@@ -1,4 +1,4 @@
-import type { SuiteHostContext, SuiteModule, SuiteModuleContext } from '../../suite'
+import type { SuiteModule, SuiteModuleContext } from '../../suite'
 import { buildSettingPath, requireSuiteSettings, type SuiteSettingsAPI } from '../../shared/settings'
 import {
   bookIdFromScopedRow,
@@ -6,6 +6,7 @@ import {
   readExtensionInstallationId,
   type ScopedHostRoot,
 } from '../../shared/public-sdk'
+import { createWorldBookEntryReader } from './host-shapes'
 import type { LorebookTokenCountUpdatedPayload } from './types'
 
 const MODULE_ID = 'lorebook_token_counts' as const
@@ -128,11 +129,6 @@ function renderBadge(badge: HTMLElement, result: CountResult): void {
   badge.dataset.state = 'ready'
   badge.dataset.approximate = result.approximate ? 'true' : 'false'
   badge.setAttribute('aria-label', `${result.approximate ? 'Approximately ' : ''}${result.count.toLocaleString()} tokens`)
-}
-
-async function listBookEntries(host: SuiteHostContext, bookId: string): Promise<readonly unknown[]> {
-  const listed = await host.worldBooks?.entries.list(bookId)
-  return listed?.data ?? []
 }
 
 export function createLorebookTokenCountsModule(): SuiteModule {
@@ -267,6 +263,7 @@ export function createLorebookTokenCountsModule(): SuiteModule {
     if (!activeContext || !isCurrent(expected)) return
     const groups = new Map<string, DecoratedRow[]>()
     const uuid = readExtensionInstallationId(activeContext.host)
+    const readBookEntries = createWorldBookEntryReader(activeContext.host.worldBooks)
     for (const decorated of decoratedRows.values()) {
       const native = decorated.row.querySelector(NATIVE_CELL_SELECTOR)
       const owned = decorated.row.querySelector<HTMLElement>(BADGE_SELECTOR)
@@ -282,7 +279,7 @@ export function createLorebookTokenCountsModule(): SuiteModule {
     for (const [bookId, rows] of groups) {
       let values: readonly unknown[]
       try {
-        values = await listBookEntries(activeContext.host, bookId)
+        values = readBookEntries ? await readBookEntries(bookId) : []
       } catch {
         continue
       }

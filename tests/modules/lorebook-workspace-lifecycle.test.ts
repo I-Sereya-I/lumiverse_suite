@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { JSDOM } from 'jsdom'
 
 import { createLorebookWorkspaceModule } from '../../src/modules/lorebook_workspace'
-import { LOREBOOK_WORKSPACE_SETTINGS_KEY } from '../../src/modules/lorebook_workspace/types'
+import {
+  LOREBOOK_WORKSPACE_RENDERER_SETTINGS_KEY,
+  LOREBOOK_WORKSPACE_SETTINGS_KEY,
+} from '../../src/modules/lorebook_workspace/types'
 import { createSuiteBus } from '../../src/shared/bus'
 import { createStyleRegistry, type SuiteDOMAPI } from '../../src/shared/styles'
 import type { SuiteModuleContext } from '../../src/suite'
@@ -18,11 +21,15 @@ async function flush(): Promise<void> {
 }
 
 function createHarness() {
-  const values = new Map<string, unknown>([[LOREBOOK_WORKSPACE_SETTINGS_KEY, {
-    enabled: true,
-    bookId: 'book-1',
-    density: 'default',
-  }]])
+  // Pinned to the core renderer: these tests cover the host-surface path.
+  const values = new Map<string, unknown>([
+    [LOREBOOK_WORKSPACE_SETTINGS_KEY, {
+      enabled: true,
+      bookId: 'book-1',
+      density: 'default',
+    }],
+    [LOREBOOK_WORKSPACE_RENDERER_SETTINGS_KEY, 'core'],
+  ])
   const settingWatchers = new Set<(value: unknown) => void>()
   const bus = createSuiteBus<Record<string, unknown>>()
   const destroyed: string[] = []

@@ -12,6 +12,15 @@ import {
 
 export const LORE_INDICATOR_SETTINGS_KEY = buildSettingPath('lore_indicator', 'loreIndicatorSettings')
 export const LORE_INDICATOR_SETTINGS_VERSION = 1 as const
+
+/** Which renderer owns the lore indicator: the Suite (default) or core's own surface. Only one is active at a time. */
+export const LORE_INDICATOR_RENDERER_KEY = buildSettingPath('lore_indicator', 'renderer')
+export type LoreIndicatorRenderer = 'suite' | 'core'
+export const LORE_INDICATOR_RENDERER_DEFAULT: LoreIndicatorRenderer = 'suite'
+
+export function normalizeLoreIndicatorRenderer(value: unknown): LoreIndicatorRenderer {
+  return value === 'core' ? 'core' : LORE_INDICATOR_RENDERER_DEFAULT
+}
 export const LORE_INDICATOR_ORIGINS = ['constant', 'sticky', 'keyword', 'vector'] as const
 export const LORE_INDICATOR_METADATA: LoreIndicatorMetadata[] = [
   'book',

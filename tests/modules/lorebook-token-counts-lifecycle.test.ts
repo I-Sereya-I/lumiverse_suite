@@ -20,13 +20,26 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 15))
 }
 
-function createHarness() {
+interface HarnessOptions {
+  /**
+   * `live` (default): the live core shape, `worldBooks.entries(bookId)` is a function resolving to a plain
+   * entry array. `typed`: the published typings, `worldBooks.entries.list(bookId, page)` resolving to
+   * `{ data, total }` (legacy shape). `absent`: the host exposes no worldBooks member.
+   */
+  readonly worldBooks?: 'live' | 'typed' | 'absent'
+  /** Value `tokens.countText` resolves to. Defaults to the live core's `{ token_count, char_count }`. */
+  readonly countResult?: (text: string) => unknown
+}
+
+function createHarness(options: HarnessOptions = {}) {
+  const worldBooksShape = options.worldBooks ?? 'live'
   const values = new Map<string, unknown>([[LOREBOOK_TOKEN_COUNTS_ENABLED_KEY, true]])
   const watchers = new Map<string, Set<(value: unknown) => void>>()
   let entriesCalls = 0
   let countCalls = 0
   let styleDisposals = 0
   let entries: readonly unknown[] = [{ id: 'entry-1', content: 'count me', updated_at: 1, revision: 1 }]
+  const pageRequests: Array<{ limit?: number; offset?: number }> = []
   const texts: string[] = []
   const decoratorStops: Array<() => void> = []
   const decorate = { fn: undefined as undefined | ((element: HTMLElement) => void | (() => void)) }
@@ -46,6 +59,29 @@ function createHarness() {
     core: { get: () => undefined, watch: () => () => undefined, list: () => [] },
   }
   const bus = createSuiteBus<SuiteBusPayloads>()
+  const liveWorldBooks = {
+    async list() {
+      return [{ id: BOOK_ID, name: 'Book', description: '', folder: '' }]
+    },
+    async entries(bookId: string) {
+      entriesCalls += 1
+      return bookId === BOOK_ID ? entries : []
+    },
+  }
+  const typedWorldBooks = {
+    async list() {
+      return { data: [{ id: BOOK_ID, name: 'Book', description: '', folder: '' }], total: 1 }
+    },
+    entries: {
+      async list(bookId: string, page?: { limit?: number; offset?: number }) {
+        entriesCalls += 1
+        pageRequests.push({ ...page })
+        const offset = page?.offset ?? 0
+        const limit = page?.limit ?? entries.length
+        return { data: bookId === BOOK_ID ? entries.slice(offset, offset + limit) : [], total: entries.length }
+      },
+    },
+  }
   const ctx = {
     moduleId: MODULE_ID,
     settings,
@@ -58,19 +94,14 @@ function createHarness() {
     bus,
     host: {
       extensionInstallationId: UUID,
-      worldBooks: {
-        entries: {
-          async list() {
-            entriesCalls += 1
-            return { data: entries, total: entries.length }
-          },
-        },
-      },
+      ...(worldBooksShape === 'absent'
+        ? {}
+        : { worldBooks: worldBooksShape === 'typed' ? typedWorldBooks : liveWorldBooks }),
       tokens: {
         async countText(text: string) {
           countCalls += 1
           texts.push(text)
-          return { total_tokens: 9, approximate: false, model: 'test-model' }
+          return options.countResult ? options.countResult(text) : { token_count: 9, char_count: text.length }
         },
       },
       registerDomDecorator(options: { target: string; decorate: (element: HTMLElement) => void | (() => void) }) {
@@ -94,6 +125,7 @@ function createHarness() {
     entriesCalls: () => entriesCalls,
     countCalls: () => countCalls,
     countedTexts: () => [...texts],
+    pageRequests: () => pageRequests.map(request => ({ ...request })),
     decorate,
     setEntries(next: readonly unknown[]) { entries = [...next] },
     styleDisposals: () => styleDisposals,
@@ -250,6 +282,56 @@ describe('lorebook_token_counts module', () => {
     await flush()
     expect(row.querySelector(`[data-lumiverse-token-count-badge]`)).toBeNull()
     expect(harness.countedTexts()).toEqual([])
+    await module.stop()
+  })
+
+  test('reads the legacy typed entries.list envelope page by page and counts with total_tokens', async () => {
+    const harness = createHarness({
+      worldBooks: 'typed',
+      countResult: () => ({ total_tokens: 9, approximate: false, model: 'test-model' }),
+    })
+    harness.setEntries(Array.from({ length: 205 }, (_, index) => ({
+      id: `entry-${index}`,
+      content: `entry-${index}`,
+      updated_at: index + 1,
+      revision: 1,
+    })))
+    const module = createLorebookTokenCountsModule()
+    await module.start(harness.ctx)
+
+    const first = appendBookRow(harness.decorate, 'entry-0')
+    const last = appendBookRow(harness.decorate, 'entry-204')
+    await flush()
+
+    expect(first.textContent).toBe('9')
+    expect(last.textContent).toBe('9')
+    expect(harness.pageRequests().slice(0, 2)).toEqual([{ limit: 200, offset: 0 }, { limit: 200, offset: 200 }])
+    expect(harness.countCalls()).toBe(2)
+    await module.stop()
+  })
+
+  test('shows the unavailable state when the live host returns a null token_count', async () => {
+    const harness = createHarness({ countResult: () => ({ token_count: null, char_count: 4 }) })
+    const module = createLorebookTokenCountsModule()
+    await module.start(harness.ctx)
+    const row = appendBookRow(harness.decorate)
+    await flush()
+
+    const badge = row.querySelector<HTMLElement>(`[data-lumiverse-token-count-badge]`)
+    expect(badge?.dataset.state).toBe('error')
+    expect(badge?.textContent).toBe('—')
+    await module.stop()
+  })
+
+  test('stays inert when the host exposes no worldBooks member', async () => {
+    const harness = createHarness({ worldBooks: 'absent' })
+    const module = createLorebookTokenCountsModule()
+    await module.start(harness.ctx)
+    const row = appendBookRow(harness.decorate)
+    await flush()
+
+    expect(row.querySelector(`[data-lumiverse-token-count-badge]`)).toBeNull()
+    expect(harness.countCalls()).toBe(0)
     await module.stop()
   })
 })

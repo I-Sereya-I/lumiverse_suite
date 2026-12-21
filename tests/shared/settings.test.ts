@@ -81,6 +81,7 @@ describe('suite settings', () => {
       lorebook_token_counts: false,
       lorebook_workspace: false,
       homepage_library: true,
+      portrait_studio: false,
     })
     expect(saved).toEqual({ quick_toolbar: true, homepage_library: true })
 

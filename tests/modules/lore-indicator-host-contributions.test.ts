@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { JSDOM } from 'jsdom'
 
 import { createLoreIndicatorModule } from '../../src/modules/lore_indicator'
-import { LORE_INDICATOR_SETTINGS_KEY } from '../../src/modules/lore_indicator/settings-model'
+import { LORE_INDICATOR_RENDERER_KEY, LORE_INDICATOR_SETTINGS_KEY } from '../../src/modules/lore_indicator/settings-model'
 import type { SuiteModuleContext } from '../../src/suite'
 import type { SuiteSettingsAPI } from '../../src/shared/settings'
 
@@ -15,7 +15,7 @@ beforeEach(() => {
 afterEach(() => dom.window.close())
 
 function context() {
-  const values = new Map<string, unknown>([[LORE_INDICATOR_SETTINGS_KEY, { enabled: true, variant: 'v4-bottom-strip' }]])
+  const values = new Map<string, unknown>([[LORE_INDICATOR_SETTINGS_KEY, { enabled: true, variant: 'v4-bottom-strip' }], [LORE_INDICATOR_RENDERER_KEY, 'core']])
   const roots = new Map<string, HTMLElement>([['chat_bottom_dock', dom.window.document.querySelector('[data-spindle-mount="chat_bottom_dock"]') as HTMLElement]])
   const calls: Array<{ target: HTMLElement; id: string; props: Record<string, unknown>; destroys: number }> = []
   let settingsRegistrations = 0

@@ -10,6 +10,8 @@ import { createPortraitDockModule } from './modules/portrait_dock'
 import { createLorebookTokenCountsModule } from './modules/lorebook_token_counts'
 import { createLorebookWorkspaceModule } from './modules/lorebook_workspace'
 import { createHomepageLibraryModule } from './modules/homepage_library'
+import { createPortraitStudioModule } from './modules/portrait_studio'
+import { startRendererSettings, type RendererSettingsLifecycle } from './modules/renderer_settings'
 import type { SuiteHostContext } from './suite'
 
 /**
@@ -31,14 +33,18 @@ export async function setup(
     { module: createLorebookTokenCountsModule(), enabled: true },
     { module: createLorebookWorkspaceModule(), enabled: true },
     { module: createHomepageLibraryModule(), enabled: true },
+    { module: createPortraitStudioModule(), enabled: true },
   ])
 
   let teardownStarted = false
   let unregisterHostTeardown: (() => void) | undefined
+  let rendererSettings: RendererSettingsLifecycle | undefined
   const teardown = async (): Promise<void> => {
     if (teardownStarted) return
     teardownStarted = true
     try {
+      rendererSettings?.stop()
+      rendererSettings = undefined
       await suite.stop()
     } finally {
       try {
@@ -55,6 +61,7 @@ export async function setup(
 
   try {
     await suite.start()
+    rendererSettings = startRendererSettings(ctx)
     unregisterHostTeardown = ctx.onTeardown?.(hostTeardown)
   } catch (error) {
     try {

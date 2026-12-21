@@ -127,7 +127,10 @@ describe('lore indicator data adapters', () => {
     expect(panel.element.style.getPropertyValue('--lumiverse-lore-text-size')).toBe('14px')
     expect(entry.dataset.appearanceIcon).toBe('bolt')
     expect(entry.style.getPropertyValue('--lumiverse-lore-entry-color')).toBe('#3B82F6')
-    expect(entry.querySelector('.lumiverse-lore-indicator__marker')?.textContent).toBe('bolt')
+    const marker = entry.querySelector('.lumiverse-lore-indicator__marker') as HTMLElement
+    expect(marker.dataset.icon).toBe('bolt')
+    const icon = Array.from(marker.children).find(child => child.className === 'lumiverse-lore-indicator__type-icon') as HTMLElement | undefined
+    expect(icon?.dataset.activation).toBe('keyword')
     expect(entry.querySelector('.lumiverse-lore-indicator__book')?.textContent).toBe('NR')
     expect(entry.querySelector('.lumiverse-lore-indicator__type')).toBeNull()
     panel.destroy()

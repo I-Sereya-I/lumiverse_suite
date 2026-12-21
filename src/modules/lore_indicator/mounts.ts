@@ -1,6 +1,9 @@
 export const LORE_INDICATOR_MODULE = 'lore_indicator' as const
 export const LORE_INDICATOR_MARKER = `data-lumiverse-module="${LORE_INDICATOR_MODULE}"`
 
+/** Extension id stamped on Suite-owned roots; the installation UUID stays in data-spindle-ext. */
+export const SUITE_EXTENSION_ID = 'lumiverse_suite'
+
 export type Disposer = () => void
 
 export function markLoreIndicatorNode<T extends HTMLElement>(node: T, variant?: string): T {

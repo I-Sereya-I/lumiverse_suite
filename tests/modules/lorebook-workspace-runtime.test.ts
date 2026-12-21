@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 
 import { createLorebookWorkspaceModule } from '../../src/modules/lorebook_workspace'
 import {
+  LOREBOOK_WORKSPACE_RENDERER_SETTINGS_KEY,
   LOREBOOK_WORKSPACE_SETTINGS_KEY,
   type LorebookWorkspaceSettings,
 } from '../../src/modules/lorebook_workspace/types'
@@ -33,7 +34,11 @@ async function flush(): Promise<void> {
 }
 
 function createHarness(saved: LorebookWorkspaceSettings, grant = true) {
-  const values = new Map<string, unknown>([[LOREBOOK_WORKSPACE_SETTINGS_KEY, saved]])
+  // Pinned to the core renderer: these tests cover the host-surface path.
+  const values = new Map<string, unknown>([
+    [LOREBOOK_WORKSPACE_SETTINGS_KEY, saved],
+    [LOREBOOK_WORKSPACE_RENDERER_SETTINGS_KEY, 'core'],
+  ])
   const settingWatchers = new Set<(value: unknown) => void>()
   const bus = createSuiteBus<Record<string, unknown>>()
   const surfaces: SurfaceRecord[] = []

@@ -1,15 +1,32 @@
 import type { SuiteModule, SuiteModuleContext } from '../../suite'
-import { createChatControlsRuntime, type ChatControlsRuntime } from './runtime'
+import { createChatControlsRuntime, DOCK_LAYOUT_CSS, type ChatControlsRuntime } from './runtime'
 import { createControlPicker } from './picker'
 import { renderChatControlsSettings } from './view'
+import { randomUuid } from '../../shared/uuid'
 
 function canActivate(value: unknown): value is { activate(): void } {
   return typeof value === 'object' && value !== null && 'activate' in value && typeof value.activate === 'function'
 }
 
+/**
+ * Top-dock layout is a correction for every extension, not a Hidden Controls
+ * feature. It is installed as soon as this module starts, before and independent
+ * of the permission-gated runtime, so a user without app_manipulation still gets
+ * the fix. The style is inert unless core marks a chat_top_dock as occupied.
+ */
+function installDockLayout(context: SuiteModuleContext): (() => void) | undefined {
+  try {
+    const dispose = context.styles.add(DOCK_LAYOUT_CSS, { scope: 'global' })
+    return typeof dispose === 'function' ? dispose : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function createChatControlsModule(): SuiteModule {
   let runtime: ChatControlsRuntime | undefined
   let disposeUI: (() => void) | undefined
+  let disposeDockLayout: (() => void) | undefined
   let generation = 0
   return {
     id: 'chat_controls',
@@ -18,7 +35,10 @@ export function createChatControlsModule(): SuiteModule {
       disposeUI?.()
       disposeUI = undefined
       runtime?.destroy()
+      disposeDockLayout?.()
+      disposeDockLayout = undefined
       if (!context) return
+      disposeDockLayout = installDockLayout(context)
       const current = generation
       const controller = createChatControlsRuntime(context)
       runtime = controller
@@ -101,7 +121,7 @@ export function createChatControlsModule(): SuiteModule {
           returnFocus: () => undefined,
           onPick(candidate) {
             if (!active || generation !== current || !controller.getState().available) return
-            const added = controller.addRule({ id: crypto.randomUUID(), enabled: true, label: candidate.label, target: candidate.target })
+            const added = controller.addRule({ id: randomUuid(), enabled: true, label: candidate.label, target: candidate.target })
             if (added) { uiError = undefined; void controller.save() }
             else uiError = 'This control already has a rule, or is no longer supported.'
             // Keep completed picker handle: its one-shot native click guard still owns this sequence.
@@ -158,6 +178,9 @@ export function createChatControlsModule(): SuiteModule {
       disposeUI = undefined
       runtime?.destroy()
       runtime = undefined
+      disposeDockLayout?.()
+      disposeDockLayout = undefined
     },
   }
 }
+

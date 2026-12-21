@@ -58,3 +58,36 @@ export function toggleFavoriteId(ids: readonly string[], id: string): string[] {
 export function recordRecentId(ids: readonly string[], id: string, limit = 8): string[] {
   return [id, ...ids.filter((item) => item !== id && item.trim().length > 0)].slice(0, Math.max(0, limit))
 }
+
+function uniqueStrings(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean))]
+}
+
+/** Favourite model ids stored by core in profile `metadata.favoriteModels`. */
+export function metadataFavoriteModels(metadata: Record<string, unknown>): string[] {
+  return uniqueStrings(metadata.favoriteModels)
+}
+
+/** Tag ids stored by core in profile `metadata.tagIds`. */
+export function metadataTagIds(metadata: Record<string, unknown>): string[] {
+  return uniqueStrings(metadata.tagIds)
+}
+
+/** Returns a copy of `metadata` with one model favourited or unfavourited. Every other key is kept. */
+export function withFavoriteModel(metadata: Record<string, unknown>, model: string, favorite: boolean): Record<string, unknown> {
+  const current = metadataFavoriteModels(metadata)
+  const next = favorite
+    ? (current.includes(model) ? current : [...current, model])
+    : current.filter((item) => item !== model)
+  return { ...metadata, favoriteModels: next }
+}
+
+/** Returns a copy of `metadata` with one tag assigned or removed. Every other key is kept. */
+export function withTagAssignment(metadata: Record<string, unknown>, tagId: string, assigned: boolean): Record<string, unknown> {
+  const current = metadataTagIds(metadata)
+  const next = assigned
+    ? (current.includes(tagId) ? current : [...current, tagId])
+    : current.filter((item) => item !== tagId)
+  return { ...metadata, tagIds: next }
+}

@@ -75,6 +75,18 @@ https://github.com/user-attachments/assets/c4ee4eb4-dccf-4ae2-9731-cb8276d12c46
 
 https://github.com/user-attachments/assets/ebb40af0-09e5-4712-a6af-300c41d52320
 
+### Portrait Studio
+
+`portrait_studio` gives portraits some variety without touching Lumiverse itself. Open it from **Settings → Portrait Studio** or the **Portrait Studio** composer action.
+
+- **Pinned or rotating portraits:** Pin one image instead of the default avatar, or rotate through images picked from the character's native gallery on a timer. You can set the interval, the order (in order or shuffle), and the crossfade. Rotation can also advance on every message, and pauses while you hover.
+- **Sprite reactions:** Give an image trigger words, or reuse its gallery caption. When the latest message mentions one, that image is shown. The word mentioned last wins, and `/regex/` triggers work. Lumiverse expression-detection labels also count as triggers.
+- **Persona portrait dock:** Click a character's avatar in chat to open the character portrait dock. Click your own avatar to open a separate persona dock, and keep both open at once. The persona dock has the same controls as the native dock: pin, aspect lock, dock left/right or float, fit smaller, original size, fit available, and close. It also has eight resize handles and a right-click menu. Like the native dock, a docked persona or group dock sits in the chat layout flush against its edge, and the chat column makes room for it. A floating one hovers over the chat.
+- **Group chat dock:** Uses the same dock as the persona dock. It shows the current speaker, or every member with the speaker highlighted. Group members use their own images, rotation, and sprites.
+- **Dock customizers:** The persona and group docks each have a settings card like the native Portrait Dock settings. Each card covers enable/show, open at original size, remember size and position, default and current side, what dragging a docked portrait does (switch sides like the native dock, or stay on its side), snap to edge, hover controls and their size, portrait opacity and frame opacity (0% removes the border and shadow, for transparent PNGs), pin, aspect lock (current and default), min/max width and height, remembered size and position, and reset buttons.
+
+The character dock override needs the suite `portrait_dock` module enabled with the dock open.
+
 ### Composer customization & quick actions
 
 `composer_actions` and `customize_composer` introduce a brand-new customization button and configuration modal built from scratch for the chat input bar—features that did not exist previously in Lumiverse.

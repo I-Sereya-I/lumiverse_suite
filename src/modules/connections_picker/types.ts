@@ -23,6 +23,8 @@ export interface ConnectionPickerProfile {
   provider: string
   model: string
   tagIds?: readonly string[]
+  /** Model ids core keeps in `metadata.favoriteModels`. */
+  favoriteModels?: readonly string[]
   isModelRoulette?: boolean
 }
 

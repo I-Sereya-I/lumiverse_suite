@@ -51,6 +51,24 @@ export function normalizeLorebookWorkspaceSettings(value: unknown): LorebookWork
   return normalized
 }
 
+/**
+ * Which renderer draws the workspace. `core` is the default; `suite` is extension-owned DOM;
+ * `core` mounts the host surfaces, exactly as before. A suite renderer that throws
+ * during mount or update falls back to the core surface for that mount.
+ */
+export type LorebookWorkspaceRenderer = 'suite' | 'core'
+
+export const LOREBOOK_WORKSPACE_RENDERER_SETTINGS_KEY = buildSettingPath(
+  LOREBOOK_WORKSPACE_MODULE_ID,
+  'renderer',
+)
+
+export const DEFAULT_LOREBOOK_WORKSPACE_RENDERER: LorebookWorkspaceRenderer = 'core'
+
+export function normalizeLorebookWorkspaceRenderer(value: unknown): LorebookWorkspaceRenderer {
+  return value === 'suite' ? 'suite' : DEFAULT_LOREBOOK_WORKSPACE_RENDERER
+}
+
 export interface LorebookWorkspaceBookSelectedPayload {
   readonly bookId: string | null
   readonly density?: LorebookWorkspaceDensity

@@ -29,15 +29,48 @@ const MOUNTS = [
   ['chat_top_dock', ':top-dock'],
   ['chat_bottom_dock', ':bottom-dock'],
 ] as const
+// Legacy compact-slot marker. No layout rule reads it any more (DOCK_LAYOUT_CSS is
+// attribute-driven by core's data-spindle-occupied / data-dock-request). It is kept
+// only as harmless backward-compatible metadata for the observer's validated subtrees.
 const MARKER = 'data-lcs-compact-slot'
 const HIDDEN_MARKER = 'data-lcs-hidden-control'
-const COMPACT_CSS = `
-[data-spindle-mount="chat_top_dock"][data-dock-request="strip"] > [data-lcs-compact-slot="1"] {
+/**
+ * Top-dock sizing for EVERY extension, with no owner checks. Core's staging
+ * ChatView.module.css gives each `[data-dock-request="strip"]` wrapper in an
+ * occupied `chat_top_dock` mount `flex: 1 1 auto; width: 100%`, so one
+ * extension's button group claims half the rail and squeezes the Quick Toolbar.
+ * These rules reproduce core fix daa527b5b from the Suite alone:
+ *  (a) every strip wrapper sizes to its content;
+ *  (b) only the wrapper hosting a workspace surface, or opting in with
+ *      data-dock-fill="true" (the Suite-rendered Quick Toolbar), fills the rail;
+ *  (c) extension roots directly in the rail never shrink, so the Quick Toolbar
+ *      absorbs the squeeze through its own overflow menu;
+ *  (d) direct core buttons in the rail follow data-native-action-side.
+ * Core's hashed rules are not `!important`, so `!important` here beats them;
+ * rule (b) also has higher specificity than (a), so it wins where both match.
+ * Only attribute selectors are used: no hashed CSS-module class names.
+ */
+export const DOCK_LAYOUT_CSS = `
+[data-spindle-mount="chat_top_dock"][data-spindle-occupied] > [data-dock-request="strip"] {
   flex: 0 0 auto !important;
   width: auto !important;
-  min-width: 0 !important;
-  max-width: 100% !important;
-  order: 0 !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+}
+[data-spindle-mount="chat_top_dock"][data-spindle-occupied] > [data-dock-request="strip"]:is([data-dock-fill="true"], :has(> [data-spindle-host-surface], > [data-dock-fill="true"])) {
+  flex: 1 1 auto !important;
+  width: 100% !important;
+  justify-content: center !important;
+  align-items: stretch !important;
+}
+[data-spindle-mount="chat_top_dock"][data-spindle-occupied] > :is([data-spindle-ext-id], [data-spindle-ext], [data-spindle-extension-root]):not([data-dock-fill="true"], :has([data-spindle-host-surface], [data-component="QuickToolbar"], [data-dock-fill="true"])) {
+  flex-shrink: 0 !important;
+}
+[data-spindle-mount="chat_top_dock"][data-native-action-side="right"] > button {
+  order: 2 !important;
+}
+[data-spindle-mount="chat_top_dock"][data-native-action-side="left"] > button {
+  order: 1 !important;
 }`
 const HIDDEN_CONTROL_CSS = '[data-lcs-hidden-control]{display:none !important}'
 const RECOGNITION_ATTRIBUTES = [
@@ -817,7 +850,6 @@ export function createChatControlsRuntime(context: SuiteModuleContext): ChatCont
         if (destroyed || current !== generation) { registration(); throw new Error('Stale decorator registration') }
         disposers.push(() => registration())
       }
-      disposers.push(context.styles.add(COMPACT_CSS, { scope: 'global' }))
       return true
     } catch {
       disable()

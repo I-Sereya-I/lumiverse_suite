@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 
 import { createHomepageLibraryModule } from '../../src/modules/homepage_library'
 import {
+  HOMEPAGE_LIBRARY_RENDERER_KEY,
   HOMEPAGE_LIBRARY_SETTINGS_KEY,
   type HomepageLibrarySettings,
   defaultHomepageLibrarySettings,
@@ -26,7 +27,7 @@ function createHarness(
     <section data-spindle-mount="${MOUNT_POINT}"><div data-native-landing="true">native landing</div></section>
   </body></html>`, { url: 'https://lumiverse.test/' })
   const nativeMount = dom.window.document.querySelector<HTMLElement>(`[data-spindle-mount="${MOUNT_POINT}"]`)!
-  const values = new Map<string, unknown>([[CORE_KEY, saved], [PRIVATE_KEY, saved], [ENABLE_KEY, saved.enabled]])
+  const values = new Map<string, unknown>([[CORE_KEY, saved], [PRIVATE_KEY, saved], [ENABLE_KEY, saved.enabled], [HOMEPAGE_LIBRARY_RENDERER_KEY, 'core']])
   const watchers = new Map<string, Set<Listener>>()
   const setCalls: Array<{ key: string; value: unknown }> = []
   const surfaces: Array<{ id: string; props: Record<string, unknown>; destroyCalls: number; marker: HTMLElement }> = []
@@ -196,7 +197,7 @@ describe('homepage_library module', () => {
     const watchers = new Set<Listener>()
     const surfaces: string[] = []
     const settings = {
-      get: () => savedSettings,
+      get: (key: string) => (key === HOMEPAGE_LIBRARY_RENDERER_KEY ? Promise.resolve('core') : savedSettings),
       set: async () => undefined,
       remove: async () => undefined,
       watch: (_key: string, listener: Listener) => {

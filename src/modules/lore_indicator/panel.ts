@@ -1,4 +1,5 @@
 import {
+  NEUTRAL_ACTIVATION_MARKER,
   activationMarker,
   activationOriginLabel,
   abbreviateBookName,
@@ -16,6 +17,15 @@ import type {
   LoreIndicatorMetadata,
 } from './models'
 import type { LoreIndicatorSettings } from './settings-model'
+import { bookIconSvg, createTriggerIcon } from './icons'
+
+const NEUTRAL_APPEARANCE = { color: '#9CA3AF', icon: NEUTRAL_ACTIVATION_MARKER } as const
+
+function appearanceFor(settings: LoreIndicatorSettings, origin: LoreActivationOrigin): { color: string; icon: string } {
+  return origin === 'unknown' ? NEUTRAL_APPEARANCE : settings.typeAppearance[origin]
+}
+
+const TRIGGER_TYPES = ['constant', 'sticky', 'keyword', 'vector'] as const satisfies readonly LoreActivationOrigin[]
 
 export type LorePanelMode = 'compact' | 'expanded' | 'palette'
 
@@ -127,6 +137,139 @@ function createHeader(document: Document, state: PanelState, root: HTMLElement):
   root.append(header)
 }
 
+/** Core's compact header: "Lore N", per-trigger counts, and the pass count. */
+function createCompactHeader(document: Document, state: PanelState, root: HTMLElement): void {
+  const header = document.createElement('header')
+  header.className = 'lumiverse-lore-indicator__header lumiverse-lore-indicator__header--compact'
+  const title = document.createElement('strong')
+  title.className = 'lumiverse-lore-indicator__title'
+  title.textContent = `Lore ${state.entries.length}`
+  header.append(title)
+  for (const origin of TRIGGER_TYPES) {
+    const count = state.entries.filter((entry) => entry.provenance.origin === origin).length
+    const metric = document.createElement('span')
+    metric.className = 'lumiverse-lore-indicator__metric'
+    metric.dataset.activation = origin
+    metric.textContent = `${activationOriginLabel(origin)} ${count}`
+    header.append(metric)
+  }
+  const passes = document.createElement('span')
+  passes.className = 'lumiverse-lore-indicator__metric'
+  passes.dataset.metric = 'passes'
+  passes.textContent = `${state.stats.recursionPassesUsed} passes`
+  header.append(passes)
+  root.append(header)
+}
+
+function createBookHeading(document: Document, bookName: string): HTMLElement {
+  const heading = document.createElement('div')
+  heading.className = 'lumiverse-lore-indicator__book-heading'
+  heading.title = bookName
+  heading.innerHTML = bookIconSvg()
+  const name = document.createElement('strong')
+  name.textContent = abbreviateBookName(bookName)
+  heading.append(name)
+  return heading
+}
+
+/** Core's compact row: marker, entry name, a book chip per the book display mode, and tokens. */
+function createCompactRow(
+  document: Document,
+  state: PanelState,
+  entry: LoreActivationSummary,
+  showBookChip: boolean,
+  onActivate: (entry: LoreActivationSummary) => void,
+): HTMLButtonElement {
+  const label = entry.label || entry.id
+  const bookName = entry.bookName || entry.bookId || ''
+  const bookDisplay = state.settings.v2.bookDisplay
+  const origin = entry.provenance.origin
+  const appearance = appearanceFor(state.settings, origin)
+  const row = button(document, `${label}, ${bookName || 'Unknown lorebook'}, ${provenanceLabel(entry.provenance)}`, 'lumiverse-lore-indicator__entry lumiverse-lore-indicator__entry--compact')
+  const detail = entry.provenance.origin === 'vector' && entry.score !== undefined
+    ? ` / score ${entry.score.toFixed(2)}`
+    : entry.provenance.origin === 'keyword' && entry.provenance.matchedPrimaryKeys.length > 0
+      ? ` / trigger "${entry.provenance.matchedPrimaryKeys.join(', ')}"`
+      : ''
+  row.title = `${label} / ${bookName || 'Unknown lorebook'} / ${provenanceLabel(entry.provenance)}${detail}`
+  row.dataset.activation = origin
+  row.dataset.entryId = entry.id
+  row.dataset.bookDisplay = bookDisplay
+  row.dataset.appearanceIcon = appearance.icon
+  row.style.setProperty('--li-type-color', appearance.color)
+  row.style.setProperty('--lumiverse-lore-entry-color', appearance.color)
+
+  const marker = document.createElement('span')
+  marker.className = 'lumiverse-lore-indicator__marker'
+  marker.dataset.activation = origin
+  marker.dataset.display = state.settings.v2.markerMode === 'icons' ? 'icons' : 'letters'
+  marker.dataset.icon = appearance.icon
+  marker.setAttribute('aria-hidden', 'true')
+  if (state.settings.v2.markerMode === 'icons') marker.append(createTriggerIcon(document, origin, appearance.color))
+  else marker.textContent = activationMarker(origin)
+  row.append(marker)
+
+  const name = document.createElement('strong')
+  name.className = 'lumiverse-lore-indicator__entry-name'
+  name.textContent = label
+  row.append(name)
+
+  if (bookDisplay === 'first-only') {
+    const chip = document.createElement('span')
+    chip.className = 'lumiverse-lore-indicator__book'
+    chip.dataset.empty = String(!showBookChip)
+    chip.textContent = showBookChip ? abbreviateBookName(bookName) : ''
+    row.append(chip)
+  }
+  if (bookDisplay === 'markers') {
+    const chip = document.createElement('span')
+    chip.className = 'lumiverse-lore-indicator__book'
+    chip.title = bookName
+    chip.textContent = bookMarker(bookName)
+    row.append(chip)
+  }
+  if (isVisibleMetadata(state.settings, 'tokens') && entry.metadata?.estimatedTokens !== undefined) {
+    const tokens = document.createElement('strong')
+    tokens.className = 'lumiverse-lore-indicator__tokens'
+    tokens.textContent = formatCompactNumber(entry.metadata.estimatedTokens)
+    row.append(tokens)
+  }
+
+  row.addEventListener('click', () => onActivate(entry))
+  return row
+}
+
+function createCompactBody(
+  document: Document,
+  state: PanelState,
+  entries: readonly LoreActivationSummary[],
+  onActivate: (entry: LoreActivationSummary) => void,
+): HTMLElement {
+  const list = document.createElement('div')
+  list.className = 'lumiverse-lore-indicator__list lumiverse-lore-indicator__list--compact'
+  if (state.settings.v2.bookDisplay === 'grouped') {
+    for (const [bookName, group] of groupEntries(entries, 'lorebook')) {
+      list.append(createBookHeading(document, bookName))
+      for (const entry of group) list.append(createCompactRow(document, state, entry, true, onActivate))
+    }
+  } else {
+    let previousBook: string | undefined
+    for (const entry of entries) {
+      const book = entry.bookName || entry.bookId || ''
+      const firstOfBook = book !== previousBook
+      previousBook = book
+      list.append(createCompactRow(document, state, entry, firstOfBook, onActivate))
+    }
+  }
+  if (entries.length === 0) {
+    const empty = document.createElement('div')
+    empty.className = 'lumiverse-lore-indicator__empty'
+    empty.textContent = 'No activated lore entries.'
+    list.append(empty)
+  }
+  return list
+}
+
 function createBudget(document: Document, state: PanelState): HTMLElement | undefined {
   const budget = state.stats.maxTokenBudget
   if (!budget || budget <= 0) return
@@ -215,21 +358,23 @@ function createEntryButton(
   const bookDisplay = state.settings.v2.bookDisplay
   const book = bookDisplay === 'markers' ? bookMarker(entry.bookName) : abbreviateBookName(entry.bookName)
   const showBook = isVisibleMetadata(state.settings, 'book') && !(bookDisplay === 'first-only' && !entry.firstTriggeredForBook)
-  const appearance = state.settings.typeAppearance[entry.provenance.origin]
+  const appearance = appearanceFor(state.settings, entry.provenance.origin)
   const control = button(document, `${label}, ${book}, ${provenanceLabel(entry.provenance)}`, 'lumiverse-lore-indicator__entry')
   control.dataset.activation = entry.provenance.origin
   control.dataset.entryId = entry.id
   control.dataset.appearanceIcon = appearance.icon
+  control.style.setProperty('--li-type-color', appearance.color)
   control.style.setProperty('--lumiverse-lore-entry-color', appearance.color)
   control.style.setProperty('--lumiverse-lore-entry-icon', appearance.icon)
   control.setAttribute('aria-current', state.selectedId === entry.id ? 'true' : 'false')
 
   const marker = document.createElement('span')
   marker.className = 'lumiverse-lore-indicator__marker'
-  marker.textContent = state.settings.v2.markerMode === 'letters' ? activationMarker(entry.provenance.origin) : '◆'
   marker.setAttribute('aria-hidden', 'true')
-  marker.textContent = state.settings.v2.markerMode === 'letters' ? activationMarker(entry.provenance.origin) : appearance.icon
   marker.dataset.markerMode = state.settings.v2.markerMode
+  marker.dataset.icon = appearance.icon
+  if (state.settings.v2.markerMode === 'icons') marker.append(createTriggerIcon(document, entry.provenance.origin, appearance.color))
+  else marker.textContent = activationMarker(entry.provenance.origin)
   control.append(marker)
 
   const identity = document.createElement('span')
@@ -321,6 +466,19 @@ function renderPanel(
   const filtered = searchLoreEntries(state.entries, state.query).filter((entry) => (
     state.filter === 'all' || entry.provenance.origin === state.filter
   ))
+  if (state.mode === 'compact') {
+    createCompactHeader(options.document, state, root)
+    root.append(createCompactBody(options.document, state, filtered, entry => {
+      if (state.activateOnClick) {
+        options.onOpen?.(entry)
+        return
+      }
+      state.selectedId = entry.id
+      options.onSelect?.(entry)
+      rerender()
+    }))
+    return
+  }
   createHeader(options.document, state, root)
   const budget = createBudget(options.document, state)
   if (budget) root.append(budget)
@@ -331,19 +489,17 @@ function renderPanel(
 
   const list = options.document.createElement('div')
   list.className = 'lumiverse-lore-indicator__list'
-  const groups = groupEntries(filtered, state.mode === 'compact' ? 'lorebook' : state.groupBy)
+  const groups = groupEntries(filtered, state.groupBy)
   for (const [groupName, groupEntriesForBook] of groups) {
     const section = options.document.createElement('section')
     section.className = 'lumiverse-lore-indicator__group'
     section.dataset.group = groupName
-    if (state.mode !== 'compact') {
-      const heading = options.document.createElement('h4')
-      const headingLabel = state.groupBy === 'type'
-        ? activationOriginLabel(groupName as LoreActivationOrigin)
-        : groupName
-      heading.textContent = `${isVisibleMetadata(state.settings, 'book') ? headingLabel : 'Activated entries'} (${groupEntriesForBook.length})`
-      section.append(heading)
-    }
+    const heading = options.document.createElement('h4')
+    const headingLabel = state.groupBy === 'type'
+      ? activationOriginLabel(groupName as LoreActivationOrigin)
+      : groupName
+    heading.textContent = `${isVisibleMetadata(state.settings, 'book') ? headingLabel : 'Activated entries'} (${groupEntriesForBook.length})`
+    section.append(heading)
     const shown = state.mode === 'expanded' && groupEntriesForBook.length > state.previewCount
       ? groupEntriesForBook.slice(0, Math.max(1, state.previewCount))
       : groupEntriesForBook

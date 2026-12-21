@@ -4,11 +4,15 @@ import { createV5Palette, type V5PaletteController } from './palette'
 import type { LoreActivationStats, LoreActivationSummary, LoreSurfacePoint, LoreSurfaceRect } from './models'
 import type { LoreIndicatorSettings } from './settings-model'
 import { formatCompactNumber, getConfiguredV4Items, provenanceLabel } from './utils'
+import { bookIconSvg } from './icons'
+import { SUITE_EXTENSION_ID } from './mounts'
 
 export interface LoreGeometryPort {
   layoutViewportSize(): { width: number; height: number }
   layoutElementRect(element: Element): LoreSurfaceRect
   layoutElementSize(element: Element, fallback: { width: number; height: number }): { width: number; height: number }
+  /** A measured rect in layout space, or undefined when the host cannot measure the element. */
+  measureElement?(element: Element): LoreSurfaceRect | undefined
   /** Pointer coordinates are already converted to layout space by the host adapter. */
   toLayoutDelta?(x: number, y: number): { x: number; y: number }
   readPointer(event: PointerEvent): { x: number; y: number }
@@ -37,6 +41,8 @@ export interface LoreVariantOptions {
   readonly geometry?: LoreGeometryPort
   readonly float?: LoreFloatPort
   readonly overlay?: LoreOverlayPort
+  /** Installation UUID of the Suite extension; required for Suite-owned roots. */
+  readonly extensionUuid?: string
   readonly onOpenEntry?: (entry: LoreActivationSummary) => void
   readonly onSettingsChange?: (settings: LoreIndicatorSettings) => void
 }
@@ -61,21 +67,26 @@ function markOwnedNode(node: HTMLElement, extensionUuid: string | undefined, var
   node.setAttribute('data-lumiverse-module', 'lore_indicator')
   node.setAttribute(EXTENSION_ROOT_ATTRIBUTE, extensionUuid)
   node.setAttribute(EXTENSION_ATTRIBUTE, extensionUuid)
+  node.setAttribute('data-spindle-ext-id', SUITE_EXTENSION_ID)
   node.dataset.variant = variant
   return node
 }
 
-function ownedRoot(document: Document, mount: Element, variant: string): HTMLElement {
-  const extensionUuid = extensionUuidFor(mount)
+/** The host-supplied installation UUID wins; ancestor attributes are only a fallback for direct callers. */
+function uuidFor(options: LoreVariantOptions, node?: Element): string | undefined {
+  return options.extensionUuid ?? (node ? extensionUuidFor(node) : undefined)
+}
+
+function ownedRoot(document: Document, mount: Element, variant: string, extensionUuid: string | undefined): HTMLElement {
   const root = document.createElement('div')
   markOwnedNode(root, extensionUuid, variant)
   mount.append(root)
   return root
 }
 
-function ownedBodyLayer(document: Document, mount: Element, variant: string): HTMLElement {
+function ownedBodyLayer(document: Document, mount: Element, variant: string, extensionUuid: string | undefined): HTMLElement {
   const root = document.createElement('div')
-  markOwnedNode(root, extensionUuidFor(mount), variant)
+  markOwnedNode(root, extensionUuid, variant)
   mount.append(root)
   root.className = 'lumiverse-lore-indicator__body-layer'
   root.dataset.layer = 'body'
@@ -104,9 +115,9 @@ function trigger(document: Document, label: string, className: string): HTMLButt
 }
 
 export function createV2Compact(options: LoreVariantOptions): LoreVariantController {
-  const root = options.float?.root ?? ownedRoot(options.document, options.mount, 'v2-compact')
+  const root = options.float?.root ?? ownedRoot(options.document, options.mount, 'v2-compact', uuidFor(options, options.mount))
   const ownsRoot = !options.float
-  const extensionUuid = extensionUuidFor(root) ?? extensionUuidFor(options.mount)
+  const extensionUuid = uuidFor(options, root) ?? uuidFor(options, options.mount)
   if (extensionUuid) markOwnedNode(root, extensionUuid, 'v2-compact')
   else {
     root.setAttribute('data-lumiverse-module', 'lore_indicator')
@@ -134,7 +145,7 @@ export function createV2Compact(options: LoreVariantOptions): LoreVariantControl
   const open = () => {
     if (destroyed || panel) return
     const popover = options.document.createElement('div')
-    markOwnedNode(popover, extensionUuidFor(options.float?.root ?? options.mount), 'v2-popover')
+    markOwnedNode(popover, uuidFor(options, options.float?.root ?? options.mount), 'v2-popover')
     popover.className = 'lumiverse-lore-indicator__popover lumiverse-lore-indicator__popover--v2'
     popover.setAttribute('role', 'dialog')
     popover.setAttribute('aria-label', 'Activated lore')
@@ -145,8 +156,11 @@ export function createV2Compact(options: LoreVariantOptions): LoreVariantControl
     const columns = Math.max(1, Math.floor((viewport.width - 24) / 240))
     popover.style.setProperty('--lumiverse-lore-columns', String(columns))
     popover.style.maxWidth = `${Math.max(240, Math.min(viewport.width - 24, columns * 240))}px`
-    const position = options.float?.root ? options.float.getPosition?.() : settings.v2.position
-    const point = position ?? settings.v2.position
+    // Anchor below the trigger in viewport space; a floating widget supplies its own position.
+    const triggerRect = options.float ? undefined : options.geometry?.measureElement?.(compactTrigger)
+    const point = triggerRect
+      ? { x: triggerRect.x, y: triggerRect.y + triggerRect.height - triggerSize.height }
+      : (options.float?.getPosition?.() ?? settings.v2.position)
     const left = Math.max(12, Math.min(point.x, viewport.width - triggerSize.width - 12))
     const top = Math.max(12, Math.min(point.y + triggerSize.height + 8, viewport.height - 12))
     popover.style.left = `${left}px`
@@ -171,7 +185,13 @@ export function createV2Compact(options: LoreVariantOptions): LoreVariantControl
   }
 
   const compactTrigger = trigger(options.document, 'Open activated lore', 'lumiverse-lore-indicator__trigger')
-  compactTrigger.textContent = `${formatCompactNumber(entries.length)} lore`
+  const writeTrigger = () => {
+    const icon = options.document.createElement('span')
+    icon.className = 'lumiverse-lore-indicator__trigger-icon'
+    icon.innerHTML = bookIconSvg()
+    compactTrigger.replaceChildren(icon, options.document.createTextNode(`${formatCompactNumber(entries.length)} lore`))
+  }
+  writeTrigger()
   compactTrigger.addEventListener('click', () => {
     if (panel) close()
     else open()
@@ -196,7 +216,7 @@ export function createV2Compact(options: LoreVariantOptions): LoreVariantControl
       entries = next.entries ?? entries
       stats = next.stats ?? stats
       settings = next.settings ?? settings
-      compactTrigger.textContent = `${formatCompactNumber(entries.length)} lore`
+      writeTrigger()
       if (panel) panel.update({ entries, stats, settings })
     },
     destroy() {
@@ -213,8 +233,8 @@ export function createV2Compact(options: LoreVariantOptions): LoreVariantControl
 }
 
 export function createV4BottomStrip(options: LoreVariantOptions): LoreVariantController {
-  const root = ownedRoot(options.document, options.mount, 'v4-bottom-strip')
-  const bodyLayer = ownedBodyLayer(options.document, options.mount, 'v4-popovers')
+  const root = ownedRoot(options.document, options.mount, 'v4-bottom-strip', uuidFor(options, options.mount))
+  const bodyLayer = ownedBodyLayer(options.document, options.mount, 'v4-popovers', uuidFor(options, options.mount))
   root.className = 'lumiverse-lore-indicator__v4-root'
   root.dataset.variant = 'v4-bottom-strip'
   let entries = options.entries
@@ -311,9 +331,9 @@ export function createV4BottomStrip(options: LoreVariantOptions): LoreVariantCon
 }
 
 export function createV5CommandPalette(options: LoreVariantOptions): LoreVariantController {
-  const root = options.overlay?.root ?? ownedRoot(options.document, options.mount, 'v5-command-palette')
+  const root = options.overlay?.root ?? ownedRoot(options.document, options.mount, 'v5-command-palette', uuidFor(options, options.mount))
   const ownsRoot = !options.overlay
-  markOwnedNode(root, extensionUuidFor(root) ?? extensionUuidFor(options.mount), 'v5-command-palette')
+  markOwnedNode(root, uuidFor(options, root) ?? uuidFor(options, options.mount), 'v5-command-palette')
   const controller = createV5Palette({
     ...options,
     root,
@@ -340,9 +360,12 @@ function itemValue(item: string, entries: readonly LoreActivationSummary[], stat
   if (item === 'active-count') return String(entries.length)
   if (item === 'token-estimate') return formatCompactNumber(stats.estimatedTokens)
   if (item === 'passes') return String(stats.recursionPassesUsed)
-  if (item === 'constant') return String(entries.filter(entry => entry.provenance.origin === 'constant').length)
-  if (item === 'keyword') return String(stats.keywordActivated)
-  if (item === 'vector') return String(stats.vectorActivated)
+  // Per-trigger counts come from the rows so they agree with the markers shown.
+  // Core's stats.keywordActivated counts every non-vector row (constant and sticky
+  // included), so it cannot stand in for the keyword trigger count.
+  if (item === 'constant' || item === 'keyword' || item === 'vector') {
+    return String(entries.filter(entry => entry.provenance.origin === item).length)
+  }
   if (item === 'lorebooks') return String(new Set(entries.map(entry => entry.bookId ?? entry.bookName)).size)
   if (item === 'search') return 'Search'
   if (item === 'grouping') return provenanceLabel(entries[0]?.provenance ?? { origin: 'constant' })

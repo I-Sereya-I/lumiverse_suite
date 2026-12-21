@@ -42,6 +42,7 @@ export const MODULE_IDS = [
   'lorebook_token_counts',
   'lorebook_workspace',
   'homepage_library',
+  'portrait_studio',
 ] as const
 
 export type ModuleId = (typeof MODULE_IDS)[number]

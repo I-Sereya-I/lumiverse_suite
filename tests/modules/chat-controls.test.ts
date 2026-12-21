@@ -210,18 +210,14 @@ describe('chat_controls bounded dock runtime', () => {
     }
     for (const slot of excluded) expect(slot.hasAttribute('data-lcs-compact-slot')).toBe(false)
     expect(excluded.every(slot => !h.observers[0].history.some(entry => entry.target === slot))).toBe(true)
-    expect(h.css).toHaveLength(1)
-    expect(h.css[0].scope).toBe('global')
-    expect(h.css[0].text).toContain('flex: 0 0 auto !important')
-    expect(h.css[0].text).toContain('width: auto !important')
-    expect(h.css[0].text).toContain('order: 0 !important')
-    expect(h.css[0].text).not.toMatch(/display\s*:|position\s*:|height\s*:|QuickToolbar|quick-toolbar|data-fill-top-dock/)
+    // Layout CSS is no longer the runtime's job; it is installed by the module (see dock layout tests).
+    expect(h.css).toHaveLength(0)
     expect([...m.node.children]).toEqual([m.root, generic, prism, vn, ...excluded])
     dispose(); dispose()
     expect(h.observers[0].targets.size).toBe(0)
     expect(generic.hasAttribute('data-lcs-compact-slot')).toBe(false)
     h.runtime.destroy(); h.runtime.destroy()
-    expect(h.css[0].removed).toBe(true)
+    expect(h.css.every(entry => entry.removed)).toBe(true)
     expect(h.listeners.size).toBe(0)
     expect(h.unregisters()).toBe(h.registrations.length)
     expect(h.requests()).toBe(0)
@@ -326,7 +322,7 @@ describe('chat_controls bounded dock runtime', () => {
     h.observers[0].fire(); h.revoke()
     expect(slot.hasAttribute('data-lcs-compact-slot')).toBe(false)
     expect(h.observers[0].targets.size).toBe(0)
-    expect(h.css[0].removed).toBe(true)
+    expect(h.css.every(entry => entry.removed)).toBe(true)
     h.runtime.destroy(); finish(['app_manipulation']); await h.flush()
     expect(h.registrations).toHaveLength(5)
     expect(h.listeners.size).toBe(0)
@@ -389,7 +385,7 @@ describe('chat_controls bounded dock runtime', () => {
     expect(pending.listeners.size).toBe(0)
   })
 
-  test('latest permission read wins without needing destroy, and failed style injection rolls back registrations', async () => {
+  test('latest permission read wins without needing destroy; runtime startup never depends on layout styles', async () => {
     const h = harness()
     const finishes: Array<(value: unknown) => void> = []
     h.read(() => new Promise(resolve => { finishes.push(resolve) }))
@@ -400,10 +396,12 @@ describe('chat_controls bounded dock runtime', () => {
     expect(await startup).toBe(false)
     expect(h.registrations).toHaveLength(0)
     expect(h.observers).toHaveLength(0)
-    const failed = harness()
-    failed.context.styles.add = () => { throw new Error('style unavailable') }
-    expect(await failed.runtime.start()).toBe(false)
-    expect(failed.unregisters()).toBe(5)
+    const failing = harness()
+    failing.context.styles.add = () => { throw new Error('style unavailable') }
+    expect(await failing.runtime.start()).toBe(true)
+    expect(failing.registrations).toHaveLength(5)
+    failing.runtime.destroy()
+    expect(failing.unregisters()).toBe(5)
   })
 
   test('rejects ownership-stamped buttons and focusable descendants without observing them', async () => {

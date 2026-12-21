@@ -19,29 +19,46 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
+/**
+ * Resolves the trigger for one row across the shapes that have been emitted:
+ * 1. H13 `activationProvenance` (authoritative; a present-but-malformed value rejects the row);
+ * 2. legacy bare `activationType`;
+ * 3. the current core WORLD_INFO_ACTIVATED rows, which only carry `source`.
+ * `source` alone cannot tell constant/sticky/keyword apart, so only `vector` is
+ * inferred from it. Anything else is `unknown` rather than a guessed keyword.
+ */
 function originFromEntry(value: RecordValue): LoreActivationProvenance | null {
   const provenance = normalizeLoreActivationProvenance(value.activationProvenance)
   if (value.activationProvenance !== undefined && !provenance) return null
   if (provenance) return provenance
   const type = value.activationType
   if (type === 'constant' || type === 'sticky' || type === 'vector') return { origin: type }
-  if (type === 'keyword' || type === 'source' && value.source === 'keyword') {
-    return { origin: 'keyword', activationPass: 0, matchedPrimaryKeys: [], matchedSecondaryKeys: [] }
-  }
-  return null
+  if (type === 'keyword') return { origin: 'keyword', activationPass: 0, matchedPrimaryKeys: [], matchedSecondaryKeys: [] }
+  if (value.source === 'vector') return { origin: 'vector' }
+  return { origin: 'unknown' }
 }
 
-function normalizeEntry(value: unknown): LoreActivationSummary | null {
+/**
+ * A row without a recorded order keeps its payload position, which is the order the
+ * core emits it in. An explicit but invalid order still rejects the row.
+ */
+function activationOrderFrom(value: RecordValue, index: number): number | null {
+  if (value.activationOrder === undefined) return index
+  return finite(value.activationOrder) && value.activationOrder >= 0 ? value.activationOrder : null
+}
+
+function normalizeEntry(value: unknown, index: number): LoreActivationSummary | null {
   if (!record(value)) return null
   const id = stringValue(value.id)
   if (!id) return null
   const provenance = originFromEntry(value)
-  if (!provenance || !finite(value.activationOrder) || value.activationOrder < 0) return null
+  const activationOrder = activationOrderFrom(value, index)
+  if (!provenance || activationOrder === null) return null
   const label = stringValue(value.label) ?? stringValue(value.comment) ?? id
   const summary: LoreActivationSummary = {
     id,
     label,
-    activationOrder: value.activationOrder,
+    activationOrder,
     // H13 computes this after final survivor selection. Never derive it from
     // the client-visible order, which may differ from the finalized server set.
     firstTriggeredForBook: value.firstTriggeredForBook === true,
@@ -81,7 +98,7 @@ function normalizeStats(value: unknown, entries: readonly LoreActivationSummary[
 /** Normalize the redacted WORLD_INFO_ACTIVATED shape without retaining unknown fields. */
 export function normalizeLoreActivationPayload(value: unknown): { entries: LoreActivationSummary[]; stats: LoreActivationStats } | null {
   if (!record(value) || !Array.isArray(value.entries)) return null
-  const normalized = value.entries.map(normalizeEntry)
+  const normalized = value.entries.map((entry, index) => normalizeEntry(entry, index))
   if (normalized.some((entry) => entry === null)) return null
   const entries = normalized.filter((entry): entry is LoreActivationSummary => entry !== null)
     .map((entry, index) => ({ entry, index }))

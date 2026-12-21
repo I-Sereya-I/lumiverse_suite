@@ -1,6 +1,6 @@
 import type { SuiteHostContext } from '../../suite'
 import type { LoreGeometryPort, LoreFloatPort, LoreOverlayPort } from './variants'
-import { clearLoreIndicatorNodes, markLoreIndicatorNode } from './mounts'
+import { SUITE_EXTENSION_ID, clearLoreIndicatorNodes, markLoreIndicatorNode } from './mounts'
 import { asMount, readExtensionInstallationId } from '../../shared/public-sdk'
 
 type Dispose = () => void
@@ -58,6 +58,7 @@ function markOwnedNode(node: HTMLElement, extensionUuid: string | undefined, var
   markLoreIndicatorNode(node, variant)
   node.setAttribute(EXTENSION_ROOT_ATTRIBUTE, extensionUuid)
   node.setAttribute('data-spindle-ext', extensionUuid)
+  node.setAttribute('data-spindle-ext-id', SUITE_EXTENSION_ID)
   return node
 }
 
@@ -100,6 +101,16 @@ function geometryFor(ctx: SuiteHostContext): LoreGeometryPort {
         return { width: measured.width, height: measured.height }
       } catch {
         return fallback
+      }
+    },
+    measureElement(element) {
+      const measured = geometry?.layoutElementRect?.(element)
+      if (typeof measured?.width !== 'number' || measured.width <= 0) return undefined
+      return {
+        x: typeof measured.x === 'number' ? measured.x : 0,
+        y: typeof measured.y === 'number' ? measured.y : 0,
+        width: measured.width,
+        height: typeof measured.height === 'number' ? measured.height : 0,
       }
     },
     readPointer(event) {
@@ -162,15 +173,40 @@ export function createLoreHostAdapter(ctx: SuiteHostContext): LoreHostAdapter {
       const root = elementFrom(handle)
       if (!root || !handle) return undefined
       markOwnedNode(root, extensionUuid, 'v2-compact')
+      const floatHandle = handle
       return {
         root,
-        getPosition: () => ({ x: 24, y: 24 }),
-        moveTo: () => undefined,
-        setSize: () => undefined,
-        onDragEnd: () => () => undefined,
+        getPosition: () => {
+          try {
+            return floatHandle.getPosition()
+          } catch {
+            return { x: 24, y: 24 }
+          }
+        },
+        moveTo: (x, y) => {
+          try {
+            floatHandle.moveTo(x, y)
+          } catch {
+            // A detached widget ignores moves; the next layout pass re-anchors it.
+          }
+        },
+        setSize: (width, height) => {
+          try {
+            floatHandle.setSize(width, height)
+          } catch {
+            // Size is cosmetic; the trigger keeps its CSS size when the host rejects it.
+          }
+        },
+        onDragEnd: handler => {
+          try {
+            return floatHandle.onDragEnd(handler)
+          } catch {
+            return () => undefined
+          }
+        },
         destroy: () => {
           clearLoreIndicatorNodes(root, extensionUuid)
-          destroyHandle(handle)
+          destroyHandle(floatHandle)
         },
       }
     },

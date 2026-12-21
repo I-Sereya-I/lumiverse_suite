@@ -1,78 +1,58 @@
-import type { ConnectionPickerModel, ConnectionPickerProfile, ConnectionPickerTag, ConnectionsPickerRect, ConnectionsPickerVariant } from './types'
-
-interface HostProfile {
-  readonly id: string
-  readonly name: string
-  readonly provider: string
-  readonly model?: string
-  readonly metadata?: Record<string, unknown>
-}
-
-interface ModelsResult {
-  readonly models?: readonly string[]
-  readonly model_labels?: Readonly<Record<string, string>>
-}
-
-interface ContributionHandle { readonly root: HTMLElement; destroy(): void }
-
-export interface ConnectionsPickerHostContract {
-  readonly connections?: {
-    list(): readonly HostProfile[] | Promise<readonly HostProfile[]>
-    getActive?(): { readonly activeProfileId?: string | null } | string | null | Promise<{ readonly activeProfileId?: string | null } | string | null>
-    models(profileId: string): Promise<ModelsResult | readonly ConnectionPickerModel[]>
-    setActive(profileId: string | null): void | Promise<void>
-    update?(profileId: string, patch: { model?: string }): Promise<unknown>
-  }
-  readonly ui?: {
-    mount?(point: string): Element
-    createFloatWidget?(options: { id: string; key: string; title: string; width?: number; height?: number; initialPosition?: { x: number; y: number }; chromeless?: boolean; resizable?: boolean; snapToEdge?: boolean; persistGeometry?: string; mobileClamp?: boolean; onGeometryCommit?(rect: ConnectionsPickerRect): void }): ContributionHandle
-    geometry?: { layoutElementRect?(element: Element): ConnectionsPickerRect; createResizeController(element: Element, listener: (rect: DOMRect) => void): (() => void) | { destroy(): void } }
-    registerSettingsTab?(options: { id: string; title: string; shortName?: string; description?: string; keywords?: readonly string[]; order?: number; sections?: readonly unknown[] }): ContributionHandle
-    registerConnectionEditorTab?(options: { id: string; title: string; order?: number }): ContributionHandle
-    connectionEditor?: {
-      getEditedProfileId(): string | null
-      onChange(handler: () => void): () => void
-      onSaved(handler: () => void): () => void
-    }
-  }
-}
-
-export interface ConnectionsPickerHostAdapter {
-  list(): Promise<readonly ConnectionPickerProfile[]>
-  getActive(): Promise<string | null>
-  models(profileId: string): Promise<readonly ConnectionPickerModel[]>
-  setActive(profileId: string, modelId?: string): Promise<boolean>
-  createSurface(variant: ConnectionsPickerVariant, rect: ConnectionsPickerRect, onCommit: (rect: ConnectionsPickerRect) => void, floating?: boolean): ContributionHandle | undefined
-  registerLauncher(onInvoke: () => void): () => void
-  registerSettings(render: (root: HTMLElement) => () => void): () => void
-  registerTagEditor(
-    getTags: () => readonly ConnectionPickerTag[],
-    getAssignedTagIds: (profileId: string) => readonly string[],
-    setAssignedTagIds: (profileId: string, tagIds: readonly string[]) => Promise<void>,
-  ): () => void
-}
+import type { SpindleModelComboboxHandle } from 'lumiverse-spindle-types'
+import type { SuiteHostContext } from '../../suite'
+import type { ConnectionsPickerAnchor, ConnectionsPickerViewport } from './geometry'
+import { metadataFavoriteModels, metadataTagIds } from './profile-model'
+import type { ConnectionsPickerModelBinding, ConnectionsPickerModelHandlers, ConnectionsPickerModelView } from './runtime'
+import type { ConnectionPickerProfile, ConnectionsPickerRect } from './types'
 
 const noop = () => undefined
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-function redactedProfile(profile: HostProfile): ConnectionPickerProfile {
-  const tagIds = isRecord(profile.metadata) && Array.isArray(profile.metadata.tagIds)
-    ? profile.metadata.tagIds.filter((value): value is string => typeof value === 'string')
-    : []
-  return {
-    id: profile.id,
-    name: profile.name,
-    provider: profile.provider,
-    model: typeof profile.model === 'string' ? profile.model : '',
-    tagIds,
-    isModelRoulette: profile.provider === 'model_roulette',
-  }
+export const CONNECTIONS_PICKER_QUICK_ACTION = Object.freeze({
+  id: 'lumiverse_suite.connections_picker.open',
+  label: 'Connections Picker',
+  subtitle: 'Choose the active connection and model',
+  iconName: 'waypoints',
+})
+
+/**
+ * Core measures the whole composer surface, not the launcher button, when it places the panel. The host renders
+ * the `chat_actions` mount inside that surface, beside core's launcher, so the composer is reached from the mount.
+ */
+const COMPOSER_SURFACE_SELECTOR = '[data-component="InputArea"]'
+
+export interface ConnectionsPickerFloatPanel {
+  readonly root: HTMLElement
+  moveTo(x: number, y: number): void
+  getPosition(): { x: number; y: number }
+  setSize(width: number, height: number): void
+  onDragEnd(listener: (position: { x: number; y: number }) => void): () => void
+  destroy(): void
 }
 
-function disposer(value: (() => void) | { destroy(): void } | undefined): () => void {
-  if (typeof value === 'function') return value
-  return value ? () => value.destroy() : noop
+/**
+ * Everything the suite renderer needs from the host, expressed only through the
+ * published Spindle frontend types and the shapes the host really returns. Connection
+ * credentials never cross this boundary.
+ */
+export interface ConnectionsPickerHostAdapter {
+  list(): Promise<ConnectionPickerProfile[]>
+  activeProfileId(): string | null
+  onActiveChange(listener: (profileId: string | null) => void): () => void
+  onProfilesChange(listener: () => void): () => void
+  activate(profileId: string): Promise<boolean>
+  mountModels(target: HTMLElement, view: ConnectionsPickerModelView, handlers: ConnectionsPickerModelHandlers): ConnectionsPickerModelBinding | undefined
+  openFloat(rect: ConnectionsPickerRect, tooltip: string): ConnectionsPickerFloatPanel | undefined
+  viewport(): ConnectionsPickerViewport
+  /** The composer surface that holds core's launcher, in layout px. Undefined when the launcher is not on the page. */
+  anchorRect(): ConnectionsPickerAnchor | undefined
+  /** Layout-px rect of an element. Undefined when the host exposes no geometry API. */
+  measure(element: Element): ConnectionsPickerRect | undefined
+  /** Converts rendered (pointer) px to layout px. Identity when the host exposes no geometry API. */
+  toLayoutPx(renderedPx: number): number
+  openConnectionsManager(): void
+  registerQuickToolbarAction(onInvoke: () => void): () => void
 }
+
 export interface ConnectionsPickerSelectionQueue {
   run(operation: () => Promise<void>): Promise<void>
 }
@@ -88,123 +68,251 @@ export function createConnectionsPickerSelectionQueue(): ConnectionsPickerSelect
   }
 }
 
-/** Adapts the accepted H1/H5/H6/H10/H16 contracts without exposing credentials. */
-export function createConnectionsPickerHostAdapter(ctx: ConnectionsPickerHostContract, selectionQueue = createConnectionsPickerSelectionQueue()): ConnectionsPickerHostAdapter {
-  const api = ctx.connections
+interface HostProfile {
+  readonly id: string
+  readonly name: string
+  readonly provider: string
+  readonly model?: string
+  readonly metadata?: Record<string, unknown>
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** Projects a host profile to the fields the picker displays. Keys, URLs and flags are dropped. */
+export function redactedProfile(profile: HostProfile): ConnectionPickerProfile {
+  const metadata: Record<string, unknown> = isRecord(profile.metadata) ? profile.metadata : {}
+  return {
+    id: profile.id,
+    name: profile.name,
+    provider: profile.provider,
+    model: typeof profile.model === 'string' ? profile.model : '',
+    tagIds: metadataTagIds(metadata),
+    favoriteModels: metadataFavoriteModels(metadata),
+    isModelRoulette: profile.provider === 'model_roulette',
+  }
+}
+
+function activeIdFrom(value: unknown): string | null {
+  if (!isRecord(value)) return null
+  return typeof value.activeProfileId === 'string' ? value.activeProfileId : null
+}
+
+function warn(message: string, error: unknown): void {
+  console.warn(`[Lumiverse Suite] connections_picker: ${message}`, error)
+}
+
+/** Adapts the published frontend connection, state, component and UI surfaces for the suite renderer. */
+export function createConnectionsPickerHostAdapter(
+  ctx: SuiteHostContext,
+  selectionQueue: ConnectionsPickerSelectionQueue = createConnectionsPickerSelectionQueue(),
+): ConnectionsPickerHostAdapter {
   return {
     async list() {
-      const profiles = await api?.list() ?? []
-      return profiles.map(redactedProfile)
+      const connections = ctx.connections
+      if (!connections) return []
+      try {
+        // The host returns the array synchronously; awaiting it keeps the call valid either way.
+        return (await connections.list()).map(redactedProfile)
+      } catch (error) {
+        warn('could not list connection profiles.', error)
+        return []
+      }
     },
-    async getActive() {
-      const active = await api?.getActive?.() ?? null
-      if (typeof active === 'string' || active === null) return active
-      return typeof active.activeProfileId === 'string' ? active.activeProfileId : null
+
+    activeProfileId() {
+      try {
+        return activeIdFrom(ctx.state?.get<unknown>('connections.active'))
+      } catch (error) {
+        warn('could not read the active connection.', error)
+        return null
+      }
     },
-    async models(profileId) {
-      const result = await api?.models(profileId)
-      if (Array.isArray(result)) return result.map(model => ({ ...model }))
-      const payload = result as ModelsResult | undefined
-      if (!payload || !Array.isArray(payload.models)) return []
-      return payload.models.map(id => ({ id, label: payload.model_labels?.[id] }))
+
+    onActiveChange(listener) {
+      const state = ctx.state
+      if (!state) return noop
+      try {
+        return state.subscribe<unknown>('connections.active', value => listener(activeIdFrom(value)))
+      } catch (error) {
+        warn('could not follow the active connection.', error)
+        return noop
+      }
     },
-    async setActive(profileId, modelId) {
-      if (!api?.setActive || (modelId && !api.update)) return false
-      await selectionQueue.run(async () => {
-        if (modelId) await api.update!(profileId, { model: modelId })
-        await api.setActive(profileId)
-      })
-      return true
+
+    onProfilesChange(listener) {
+      const state = ctx.state
+      if (!state) return noop
+      try {
+        return state.subscribe<unknown>('connections.profiles', () => listener())
+      } catch (error) {
+        warn('could not follow connection profiles.', error)
+        return noop
+      }
     },
-    createSurface(variant, rect, onCommit, floating = false) {
-      if (floating) {
-        let initialPosition = { x: rect.x, y: rect.y }
-        if (variant === 'A') {
-          const anchor = ctx.ui?.mount?.('chat_actions')
-          const anchorRect = anchor ? ctx.ui?.geometry?.layoutElementRect?.(anchor) : undefined
-          if (anchorRect) initialPosition = { x: anchorRect.x, y: Math.max(0, anchorRect.y - rect.height - 8) }
-        }
-        return ctx.ui?.createFloatWidget?.({
-          id: 'connections-picker',
-          key: 'connections_picker',
-          title: 'Connections',
-          width: rect.width,
-          height: rect.height,
-          initialPosition,
-          chromeless: true,
-          resizable: true,
-          snapToEdge: false,
-          persistGeometry: 'connections_picker',
-          mobileClamp: true,
-          onGeometryCommit: onCommit,
+
+    async activate(profileId) {
+      const connections = ctx.connections
+      if (!connections) return false
+      try {
+        await selectionQueue.run(async () => {
+          await connections.setActiveAcknowledged(profileId)
         })
+        return true
+      } catch (error) {
+        warn('could not switch the active connection.', error)
+        return false
       }
-      // Older hosts may expose mount() but not this optional catalog point.
-      let mount: Element | undefined
-      try { mount = ctx.ui?.mount?.('chat_surface_side') } catch { mount = undefined }
-      if (!(mount instanceof HTMLElement)) return undefined
-      const root = mount.ownerDocument.createElement('section')
-      mount.append(root)
-      // REQUIRES LIVE HOST VERIFICATION before consumption: this bridges the
-      // authoritative `SpindleGeometryAPI.createResizeController(element,
-      // listener)` contract (lumiverse-spindle-types src/dom.ts), converting
-      // its DOMRect callback into the module's ConnectionsPickerRect commits.
-      // The previously modeled `{ onCommit }` options shape was never verified
-      // against a live host; do not consume this path until confirmed.
-      const createResizeController = ctx.ui?.geometry?.createResizeController
-      const disposeResize = createResizeController
-        ? disposer(createResizeController(root, rect => onCommit({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })))
-        : noop
-      return { root, destroy: () => { disposeResize(); root.remove() } }
     },
-    registerLauncher(onInvoke) {
-      const mount = ctx.ui?.mount?.('chat_actions')
-      if (!(mount instanceof HTMLElement)) return noop
-      const button = mount.ownerDocument.createElement('button')
-      button.type = 'button'
-      button.setAttribute('aria-label', 'Open connections picker')
-      button.dataset.lumiverseModule = 'connections_picker'
-      button.textContent = 'Connections'
-      button.addEventListener('click', onInvoke)
-      mount.append(button)
-      return () => { button.removeEventListener('click', onInvoke); button.remove() }
+
+    mountModels(target, view, handlers) {
+      const components = ctx.components
+      if (!components || typeof components.mountModelCombobox !== 'function') return undefined
+      let handle: SpindleModelComboboxHandle
+      try {
+        // Manual mode: the picker supplies the list it read from GET /connections/:id/models
+        // and persists selections itself, the same way core's model grid does.
+        handle = components.mountModelCombobox(target, {
+          value: view.value,
+          models: [...view.models],
+          modelLabels: { ...view.labels },
+          loading: view.loading,
+          appearance: 'compact',
+          placeholder: 'No model selected',
+          emptyMessage: 'No models returned',
+          loadingMessage: 'Loading models...',
+          onChange: value => handlers.onChange(value),
+          onRefresh: () => handlers.onRefresh(),
+        })
+      } catch (error) {
+        warn('could not mount the model picker.', error)
+        return undefined
+      }
+      return {
+        setModel(next) {
+          try {
+            handle.update({ value: next })
+          } catch (error) {
+            warn('could not update the model picker.', error)
+          }
+        },
+        setView(next) {
+          try {
+            handle.update({
+              ...(next.value !== undefined ? { value: next.value } : {}),
+              ...(next.models !== undefined ? { models: [...next.models] } : {}),
+              ...(next.labels !== undefined ? { modelLabels: { ...next.labels } } : {}),
+              ...(next.loading !== undefined ? { loading: next.loading } : {}),
+            })
+          } catch (error) {
+            warn('could not update the model picker.', error)
+          }
+        },
+        destroy() {
+          try {
+            handle.destroy()
+          } catch (error) {
+            warn('could not release the model picker.', error)
+          }
+        },
+      }
     },
-    registerSettings(render) {
-      // Productivity owns one suite-level settings registration. Keep this
-      // compatibility method as an inert disposer for older callers.
-      void render
-      return noop
+
+    openFloat(rect, tooltip) {
+      const ui = ctx.ui
+      if (!ui || typeof ui.createFloatWidget !== 'function') return undefined
+      const handle = ui.createFloatWidget({
+        width: rect.width,
+        height: rect.height,
+        initialPosition: { x: rect.x, y: rect.y },
+        chromeless: true,
+        snapToEdge: false,
+        tooltip,
+      })
+      return {
+        root: handle.root,
+        moveTo: (x, y) => handle.moveTo(x, y),
+        getPosition: () => handle.getPosition(),
+        setSize: (width, height) => handle.setSize(width, height),
+        onDragEnd: listener => handle.onDragEnd(listener),
+        destroy: () => handle.destroy(),
+      }
     },
-    registerTagEditor(getTags, getAssignedTagIds, setAssignedTagIds) {
-      const handle = ctx.ui?.registerConnectionEditorTab?.({ id: 'connections_picker_tags', title: 'Connection tags', order: 20 })
-      const bridge = ctx.ui?.connectionEditor
-      if (!handle || !bridge) return noop
-      const render = () => {
-        handle.root.replaceChildren()
-        const profileId = bridge.getEditedProfileId()
-        if (!profileId) return
-        const assigned = new Set(getAssignedTagIds(profileId))
-        for (const tag of getTags()) {
-          const doc = handle.root.ownerDocument
-          const label = doc.createElement('label')
-          const input = doc.createElement('input')
-          input.type = 'checkbox'
-          input.checked = assigned.has(tag.id)
-          input.addEventListener('change', () => {
-            if (input.checked) assigned.add(tag.id); else assigned.delete(tag.id)
-            void setAssignedTagIds(profileId, [...assigned])
-          })
-          const swatch = doc.createElement('span')
-          swatch.style.backgroundColor = tag.color
-          swatch.setAttribute('aria-hidden', 'true')
-          label.append(input, swatch, doc.createTextNode(tag.name))
-          handle.root.append(label)
+
+    viewport() {
+      const geometry = ctx.ui?.geometry
+      if (geometry) {
+        const size = geometry.layoutViewportSize()
+        return { width: size.width, height: size.height }
+      }
+      return { width: globalThis.innerWidth || 1280, height: globalThis.innerHeight || 800 }
+    },
+
+    anchorRect() {
+      const ui = ctx.ui
+      const geometry = ui?.geometry
+      if (!ui || !geometry || typeof ui.mount !== 'function') return undefined
+      try {
+        // Scoped to the Suite's own chat_actions root: no document-wide query for core's DOM.
+        // While the chat is closed the root is detached, closest() finds nothing, and the panel uses its remembered or centred rect.
+        const composer = ui.mount('chat_actions').closest<HTMLElement>(COMPOSER_SURFACE_SELECTOR)
+        if (!composer) return undefined
+        // The host returns { x, y, width, height } (frontend-context.ts), not DOMRect's left/top.
+        const rect = geometry.layoutElementRect(composer)
+        return rect.width > 0 ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height } : undefined
+      } catch (error) {
+        warn('could not measure the composer.', error)
+        return undefined
+      }
+    },
+
+    measure(element) {
+      const geometry = ctx.ui?.geometry
+      if (!geometry) return undefined
+      try {
+        const rect = geometry.layoutElementRect(element)
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+      } catch (error) {
+        warn('could not measure the picker.', error)
+        return undefined
+      }
+    },
+
+    toLayoutPx(renderedPx) {
+      const geometry = ctx.ui?.geometry
+      return typeof geometry?.toLayoutPx === 'function' ? geometry.toLayoutPx(renderedPx) : renderedPx
+    },
+
+    openConnectionsManager() {
+      const surfaces = ctx.host.surfaces
+      if (!surfaces) return
+      void Promise.resolve()
+        .then(() => surfaces.invoke({ kind: 'drawer_tab', id: 'connections' }))
+        .catch(error => warn('could not open Manage connections.', error))
+    },
+
+    registerQuickToolbarAction(onInvoke) {
+      const ui = ctx.ui
+      if (!ui || typeof ui.registerInputBarAction !== 'function') return noop
+      // The host reads `iconName` and `placement` at runtime (placement-helper.ts) even though the
+      // published options type omits them. Passing a variable keeps the object literal out of excess-property checks.
+      const options = {
+        id: CONNECTIONS_PICKER_QUICK_ACTION.id,
+        label: CONNECTIONS_PICKER_QUICK_ACTION.label,
+        subtitle: CONNECTIONS_PICKER_QUICK_ACTION.subtitle,
+        iconName: CONNECTIONS_PICKER_QUICK_ACTION.iconName,
+        placement: 'quick_toolbar',
+        enabled: true,
+      }
+      const handle = ui.registerInputBarAction(options)
+      const stop = handle.onClick(onInvoke)
+      return () => {
+        try {
+          stop()
+          handle.destroy()
+        } catch (error) {
+          warn('could not remove the quick toolbar action.', error)
         }
       }
-      const stopChange = bridge.onChange(render)
-      const stopSaved = bridge.onSaved(render)
-      render()
-      return () => { stopSaved(); stopChange(); handle.destroy() }
     },
   }
 }

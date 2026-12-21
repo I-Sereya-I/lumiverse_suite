@@ -31,6 +31,8 @@ export function normalizeHostSurfaceCatalog(surfaces: readonly QuickToolbarSurfa
   const seen = new Set<string>()
   const normalized: QuickToolbarAction[] = []
   surfaces.forEach((surface, order) => {
+    // The live host can list surfaces with a missing label (e.g. an unlabeled extension command); skip them.
+    if (!surface || typeof surface.id !== 'string' || typeof surface.label !== 'string') return
     const id = surface.id.trim()
     const label = surface.label.trim()
     if (!id || !label) return
@@ -41,8 +43,11 @@ export function normalizeHostSurfaceCatalog(surfaces: readonly QuickToolbarSurfa
       ...surface,
       id,
       label,
-      description: surface.description?.trim() || undefined,
-      keywords: [...(surface.keywords ?? [])].map((keyword) => keyword.trim()).filter(Boolean),
+      description: typeof surface.description === 'string' ? surface.description.trim() || undefined : undefined,
+      keywords: (Array.isArray(surface.keywords) ? surface.keywords : [])
+        .filter((keyword): keyword is string => typeof keyword === 'string')
+        .map((keyword) => keyword.trim())
+        .filter(Boolean),
       category: categoryForActionKind(surface.kind),
       invocable: surface.invocable !== false,
       permission: surface.permission ?? null,

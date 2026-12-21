@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { JSDOM } from 'jsdom'
 
 import { createHomepageLibraryModule } from '../../src/modules/homepage_library'
-import { defaultHomepageLibrarySettings } from '../../src/modules/homepage_library/types'
+import { defaultHomepageLibrarySettings, HOMEPAGE_LIBRARY_RENDERER_KEY } from '../../src/modules/homepage_library/types'
 import type { SuiteModuleContext } from '../../src/suite'
 
 describe('homepage library host surface', () => {
@@ -30,10 +30,11 @@ describe('homepage library host surface', () => {
       host,
       styles: { add: () => () => undefined, clear: () => undefined },
       settings: {
-        get: async () => privateSettings,
+        get: async (key: string) => (key === HOMEPAGE_LIBRARY_RENDERER_KEY ? 'core' : privateSettings),
         set: async () => undefined,
         remove: async () => undefined,
         watch: (key: string, listener: (value: unknown) => void) => {
+          if (key === HOMEPAGE_LIBRARY_RENDERER_KEY) return () => undefined
           if (key !== 'homepage_library:homepageLibrarySettings') throw new Error(`unexpected watcher ${key}`)
           privateWatchers.add(listener)
           return () => privateWatchers.delete(listener)
@@ -84,10 +85,11 @@ describe('homepage library host surface', () => {
       },
       styles: { add: () => () => undefined, clear: () => undefined },
       settings: {
-        get: async () => settings,
+        get: async (key: string) => (key === HOMEPAGE_LIBRARY_RENDERER_KEY ? 'core' : settings),
         set: async () => undefined,
         remove: async () => undefined,
         watch: (key: string, listener: (value: unknown) => void) => {
+          if (key === HOMEPAGE_LIBRARY_RENDERER_KEY) return () => undefined
           if (key !== 'homepage_library:homepageLibrarySettings') throw new Error(`unexpected watcher ${key}`)
           privateWatchers.add(listener)
           return () => privateWatchers.delete(listener)
@@ -123,7 +125,7 @@ describe('homepage library host surface', () => {
       host: { ui: { mount: () => anchor }, components: { mountHostSurface: () => undefined } },
       styles: { add: () => () => undefined, clear: () => undefined },
       settings: {
-        get: async () => settings, set: async () => undefined, remove: async () => undefined,
+        get: async (key: string) => (key === HOMEPAGE_LIBRARY_RENDERER_KEY ? 'core' : settings), set: async () => undefined, remove: async () => undefined,
         watch: () => () => undefined,
         core: { get: () => settings, watch: () => () => undefined, list: () => [] },
       },
@@ -153,7 +155,7 @@ describe('homepage library host surface', () => {
       },
       styles: { add: () => () => undefined, clear: () => undefined },
       settings: {
-        get: async () => settings, set: async () => undefined, remove: async () => undefined,
+        get: async (key: string) => (key === HOMEPAGE_LIBRARY_RENDERER_KEY ? 'core' : settings), set: async () => undefined, remove: async () => undefined,
         watch: () => () => undefined,
         core: { get: () => settings, watch: () => () => undefined, list: () => [] },
       },
@@ -183,7 +185,7 @@ describe('homepage library host surface', () => {
       },
       styles: { add: () => () => undefined, clear: () => undefined },
       settings: {
-        get: async () => settings, set: async () => undefined, remove: async () => undefined,
+        get: async (key: string) => (key === HOMEPAGE_LIBRARY_RENDERER_KEY ? 'core' : settings), set: async () => undefined, remove: async () => undefined,
         watch: () => () => undefined,
         core: { get: () => settings, watch: () => () => undefined, list: () => [] },
       },
@@ -219,7 +221,7 @@ describe('homepage library host surface', () => {
       },
       styles: { add: () => () => undefined, clear: () => undefined },
       settings: {
-        get: async () => settings, set: async () => undefined, remove: async () => undefined,
+        get: async (key: string) => (key === HOMEPAGE_LIBRARY_RENDERER_KEY ? 'core' : settings), set: async () => undefined, remove: async () => undefined,
         watch: () => () => undefined,
         core: { get: () => settings, watch: () => () => undefined, list: () => [] },
       },

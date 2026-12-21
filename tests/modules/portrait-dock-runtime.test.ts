@@ -202,8 +202,9 @@ describe('portrait dock runtime', () => {
     const smallerFit = changes.at(-1)!
     expect(changes).toHaveLength(3)
     expect(smallerFit.openAtOriginalSize).toBe(false)
-    expect(smallerFit.rect.width).toBeCloseTo(640 * 0.72)
-    expect(smallerFit.rect.height).toBeCloseTo(360 * 0.72)
+    // Smaller is 72% of the available fit (720x405 here), as core's fitPortraitSize computes it.
+    expect(smallerFit.rect.width).toBe(518)
+    expect(smallerFit.rect.height).toBe(292)
     expect(root.dataset.fit).toBe('smaller')
     expect(root.querySelector<HTMLButtonElement>('[data-portrait-action="fit-to-smaller"]')?.getAttribute('aria-pressed')).toBe('true')
     expect(settings).toEqual(original)
@@ -211,7 +212,7 @@ describe('portrait dock runtime', () => {
     runtime.destroy()
   })
 
-  test('automatically fits original size once for each loaded image', () => {
+  test('records loaded natural sizes without persisting a fit and notifies the renderer per load', () => {
     const root = createRoot()
     const settings = createSettings({
       openAtOriginalSize: true,
@@ -219,10 +220,12 @@ describe('portrait dock runtime', () => {
     })
     const original = structuredClone(settings)
     const changes: PortraitDockSettings[] = []
+    let naturalNotifications = 0
     const runtime = createPortraitDockRuntime({
       root,
       settings,
       onSettingsChange: next => { changes.push(next) },
+      onNaturalSize: () => { naturalNotifications += 1 },
     })
 
     runtime.update(createViewModel())
@@ -230,46 +233,39 @@ describe('portrait dock runtime', () => {
     const image = root.querySelector<HTMLImageElement>('.portrait-dock__image')!
     setNaturalSize(image, 640, 360)
     dispatchImageLoad(image)
-    expect(changes).toHaveLength(1)
-    expect(changes[0].openAtOriginalSize).toBe(true)
-    expect(root.dataset.fit).toBe('natural')
-    expect(changes[0].rect.width).toBe(640)
-    expect(changes[0].rect.height).toBe(360)
-    expect(root.style.width).toBe('640px')
-    expect(root.style.height).toBe('360px')
+    expect(changes).toHaveLength(0)
+    expect(naturalNotifications).toBe(1)
+    expect(image.dataset.naturalWidth).toBe('640')
+    expect(image.dataset.naturalHeight).toBe('360')
+    expect(root.style.width).toBe('320px')
+    expect(root.style.height).toBe('440px')
 
     setNaturalSize(image, 800, 400)
     dispatchImageLoad(image)
     runtime.update(createViewModel())
     dispatchImageLoad(image)
-    expect(changes).toHaveLength(1)
+    expect(changes).toHaveLength(0)
     expect(image.dataset.naturalWidth).toBe('640')
     expect(image.dataset.naturalHeight).toBe('360')
-    expect(root.style.width).toBe('640px')
-    expect(root.style.height).toBe('360px')
 
     runtime.update(createViewModel({ name: 'Aster' }))
-    dispatchImageLoad(image)
-    expect(changes).toHaveLength(1)
     expect(root.querySelector<HTMLElement>('.portrait-dock__surface')).toBe(surface)
     expect(root.querySelector<HTMLImageElement>('.portrait-dock__image')).toBe(image)
 
     runtime.update(createViewModel({ imageUrl: 'https://lumiverse.test/images/briar.png' }))
     setNaturalSize(image, 400, 800)
     dispatchImageLoad(image)
-    expect(changes).toHaveLength(2)
-    expect(changes[1].openAtOriginalSize).toBe(true)
-    expect(changes[1].rect.x).toBe(original.rect.x)
-    expect(changes[1].rect.y).toBe(original.rect.y)
-    expect(changes[1].rect.width).toBe(400)
-    expect(changes[1].rect.height).toBe(800)
+    expect(changes).toHaveLength(0)
+    expect(image.dataset.naturalWidth).toBe('400')
+    expect(image.dataset.naturalHeight).toBe('800')
+    expect(naturalNotifications).toBe(4)
     expect(root.querySelector<HTMLElement>('.portrait-dock__surface')).toBe(surface)
     expect(settings).toEqual(original)
 
     runtime.destroy()
   })
 
-  test('clamps automatic natural fits to the current available viewport without upscaling', () => {
+  test('clamps explicit natural fits to the current available viewport without upscaling', () => {
     const root = createRoot()
     const changes: PortraitDockSettings[] = []
     const runtime = createPortraitDockRuntime({
@@ -282,8 +278,11 @@ describe('portrait dock runtime', () => {
     const image = root.querySelector<HTMLImageElement>('.portrait-dock__image')!
     setNaturalSize(image, 400, 800)
     dispatchImageLoad(image)
-    expect(changes.at(-1)?.rect.width).toBeCloseTo(338)
-    expect(changes.at(-1)?.rect.height).toBeCloseTo(676)
+    expect(changes).toHaveLength(0)
+    root.querySelector<HTMLButtonElement>('[data-portrait-action="fit-to-natural"]')!.click()
+    // Viewport 600x700 less 12px padding: height is the binding bound, width follows the 1:2 ratio.
+    expect(changes.at(-1)?.rect.width).toBe(338)
+    expect(changes.at(-1)?.rect.height).toBe(676)
     expect(root.dataset.fit).toBe('natural')
     expect(root.style.width).toBe('338px')
     expect(root.style.height).toBe('676px')
@@ -291,11 +290,13 @@ describe('portrait dock runtime', () => {
     runtime.update(createViewModel({ imageUrl: 'https://lumiverse.test/images/wide.png' }))
     setNaturalSize(image, 1200, 400)
     dispatchImageLoad(image)
-    expect(changes.at(-1)?.rect.width).toBeCloseTo(576)
-    expect(changes.at(-1)?.rect.height).toBeCloseTo(192)
+    root.querySelector<HTMLButtonElement>('[data-portrait-action="fit-to-natural"]')!.click()
+    // The 3:1 image fits to 576 wide; the 220px minHeight then clamps the height, as core's fitPortraitSize does.
+    expect(changes.at(-1)?.rect.width).toBe(576)
+    expect(changes.at(-1)?.rect.height).toBe(220)
     expect(root.dataset.fit).toBe('natural')
     expect(root.style.width).toBe('576px')
-    expect(root.style.height).toBe('192px')
+    expect(root.style.height).toBe('220px')
     runtime.destroy()
   })
 
@@ -318,7 +319,9 @@ describe('portrait dock runtime', () => {
     expect(contextEvent.defaultPrevented).toBe(true)
     const menu = root.querySelector<HTMLElement>('[data-portrait-size-menu]')!
     expect(menu.hidden).toBe(false)
-    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(3)
+    // Three size fits plus three placement choices share the menu.
+    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(6)
+    expect(menu.querySelectorAll('[role="menuitem"][data-mode]')).toHaveLength(3)
     expect(document.activeElement).toBe(menu.querySelector('[data-portrait-action="fit-to-natural"]'))
 
     menu.querySelector<HTMLButtonElement>('[data-portrait-action="fit-to-natural"]')!.click()
@@ -336,8 +339,8 @@ describe('portrait dock runtime', () => {
     menu.querySelector<HTMLButtonElement>('[data-portrait-action="fit-to-smaller"]')!.click()
     expect(root.dataset.fit).toBe('smaller')
     expect(menu.hidden).toBe(true)
-    expect(changes.at(-1)?.rect.width).toBeCloseTo(640 * 0.72)
-    expect(changes.at(-1)?.rect.height).toBeCloseTo(360 * 0.72)
+    expect(changes.at(-1)?.rect.width).toBe(518)
+    expect(changes.at(-1)?.rect.height).toBe(292)
 
     surface.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     expect(menu.hidden).toBe(false)
@@ -431,7 +434,7 @@ describe('portrait dock runtime', () => {
 
     runtime.destroy()
   })
-  test('dismisses an open mobile backdrop through one immutable settings change and detaches it on destroy', () => {
+  test('renders no backdrop, so a side dock never dims the chat as core does not', () => {
     const root = createRoot()
     const settings = createSettings({ mode: 'side-right', open: true })
     const original = structuredClone(settings)
@@ -443,19 +446,16 @@ describe('portrait dock runtime', () => {
     })
     runtime.update(createViewModel())
 
-    const backdrop = root.querySelector<HTMLElement>('.portrait-dock__backdrop')!
-    expect(backdrop.hidden).toBe(false)
-    backdrop.click()
-
-    expect(changes).toHaveLength(1)
-    expect(changes[0]?.open).toBe(false)
-    expect(changes[0]).not.toBe(settings)
+    expect(root.querySelector('.portrait-dock__backdrop')).toBeNull()
+    expect(root.querySelector('.portrait-dock__surface')).not.toBeNull()
+    expect(root.dataset.mode).toBe('side-right')
+    expect(changes).toHaveLength(0)
     expect(settings).toEqual(original)
 
     runtime.destroy()
     runtime.destroy()
-    backdrop.click()
-    expect(changes).toHaveLength(1)
+    expect(root.querySelector('.portrait-dock__surface')).toBeNull()
+    expect(changes).toHaveLength(0)
   })
 
   test('updates root state and floating rect from new settings while preserving node identity', () => {

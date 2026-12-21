@@ -12,8 +12,15 @@ export function activationOrigin(provenance: LoreActivationProvenance): LoreActi
   return provenance.origin
 }
 
+/** Neutral glyph for an activation whose trigger was not recorded. */
+export const NEUTRAL_ACTIVATION_MARKER = '◆'
+
 export function activationMarker(origin: LoreActivationOrigin): string {
-  return origin === 'constant' ? 'C' : origin === 'sticky' ? 'S' : origin === 'keyword' ? 'K' : 'V'
+  if (origin === 'constant') return 'C'
+  if (origin === 'sticky') return 'S'
+  if (origin === 'keyword') return 'K'
+  if (origin === 'vector') return 'V'
+  return NEUTRAL_ACTIVATION_MARKER
 }
 
 export function activationOriginLabel(origin: LoreActivationOrigin): string {
@@ -24,6 +31,7 @@ export function provenanceLabel(provenance: LoreActivationProvenance): string {
   if (provenance.origin === 'constant') return 'Constant'
   if (provenance.origin === 'sticky') return 'Sticky'
   if (provenance.origin === 'vector') return 'Vector'
+  if (provenance.origin === 'unknown') return 'Trigger not recorded'
   return `Keyword · pass ${provenance.activationPass + 1}`
 }
 

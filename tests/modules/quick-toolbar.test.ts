@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createQuickToolbarModule } from '../../src/modules/quick_toolbar'
+import { QUICK_TOOLBAR_RENDERER_SETTINGS_KEY } from '../../src/modules/quick_toolbar/renderer-mode'
 
 type Surface = { id: string; props: Record<string, unknown>; updates: Record<string, unknown>[]; destroys: number; listeners: Set<(payload: unknown) => void> }
 
@@ -9,7 +10,7 @@ function harness(value: unknown, failures: { mount?: boolean; update?: boolean }
   const points: string[] = []
   const context = {
     host: { extensionInstallationId: 'quick-test', ui: { mount: (point: string) => { points.push(point); return {} } }, components: { mountHostSurface: (_root: unknown, id: string, props: Record<string, unknown>) => { if (failures.mount) throw new Error('MOUNT_FAILED'); const surface: Surface = { id, props: { ...props }, updates: [], destroys: 0, listeners: new Set() }; surfaces.push(surface); return { update: (next: Record<string, unknown>) => { if (failures.update) throw new Error('UPDATE_FAILED'); surface.updates.push(next); Object.assign(surface.props, next) }, destroy: () => { surface.destroys++ }, on: (_event: string, listener: (payload: unknown) => void) => { surface.listeners.add(listener); return () => surface.listeners.delete(listener) } } } } },
-    settings: { get: async () => value, set: async (_key: string, next: unknown) => { value = next }, remove: async () => undefined, watch: (_key: string, listener: (next: unknown) => void) => { watch = listener; return () => { watch = undefined } }, core: { get: () => core, watch: () => () => undefined, list: () => [] } },
+    settings: { get: async (key: string) => key === QUICK_TOOLBAR_RENDERER_SETTINGS_KEY ? 'core' : value, set: async (_key: string, next: unknown) => { value = next }, remove: async () => undefined, watch: (_key: string, listener: (next: unknown) => void) => { watch = listener; return () => { watch = undefined } }, core: { get: () => core, watch: () => () => undefined, list: () => [] } },
   } as never
   return { context, surfaces, points, set: (next: unknown) => watch?.(next) }
 }

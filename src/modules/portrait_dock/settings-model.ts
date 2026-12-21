@@ -6,6 +6,15 @@ import type {
 import { buildSettingPath } from '../../shared/settings'
 
 export const PORTRAIT_DOCK_SETTINGS_KEY = buildSettingPath('portrait_dock', 'portraitDockSettings')
+/** Core-owned canonical blob. The Suite renderer reads it but never writes it. */
+export const PORTRAIT_DOCK_CANONICAL_KEY = 'portraitDockSettings'
+/** Private row for the active renderer. Only the literal `suite` selects the Suite; absent or unknown values mean `core`. */
+export const PORTRAIT_DOCK_RENDERER_KEY = buildSettingPath('portrait_dock', 'renderer')
+export type PortraitDockRenderer = 'suite' | 'core'
+
+export function normalizePortraitDockRenderer(value: unknown): PortraitDockRenderer {
+  return value === 'suite' ? 'suite' : 'core'
+}
 export const PORTRAIT_DOCK_SETTINGS_VERSION = 1 as const
 
 export type PortraitDockSettings = PortraitDockSettingsContract

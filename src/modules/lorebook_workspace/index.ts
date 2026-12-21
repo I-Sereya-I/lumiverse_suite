@@ -9,16 +9,33 @@ import {
 } from '../../shared/public-sdk'
 import { requireSuiteSettings, type SuiteSettingsAPI } from '../../shared/settings'
 import {
+  DEFAULT_LOREBOOK_WORKSPACE_RENDERER,
   defaultLorebookWorkspaceSettings,
   isLorebookWorkspaceDensity,
+  LOREBOOK_WORKSPACE_RENDERER_SETTINGS_KEY,
   LOREBOOK_WORKSPACE_SETTINGS_KEY,
+  normalizeLorebookWorkspaceRenderer,
   normalizeLorebookWorkspaceSettings,
   type LorebookWorkspaceDensity,
+  type LorebookWorkspaceRenderer,
   type LorebookWorkspaceSettings,
 } from './types'
 import { installLorebookContentResizeTracking } from './content-resize'
+import {
+  createFallbackSurface,
+  toHostSurfaceProps,
+  type FallbackSurface,
+  type SurfaceLike,
+  type SurfaceProps,
+} from './fallback-surface'
+import { createWorkspaceApi } from './suite/api'
+import { createSuiteHostWorkspace } from './suite/host-surface'
+import { createSuiteSession, type SuiteSession } from './suite/session'
+import { SUITE_STYLES } from './suite/styles'
 
 const MODULE_ID = 'lorebook_workspace' as const
+/** Ownership marker for suite-rendered nodes, matching the other suite modules. */
+const SUITE_OWNER_ID = 'lumiverse_suite'
 const WORKSPACE_MOUNT_POINT = 'lorebook_workspace'
 const TABLE_SURFACE_ID = 'world_book_entry_table'
 const EDITOR_SURFACE_ID = 'world_book_entry_editor'
@@ -29,11 +46,16 @@ const ENHANCED_ACTION_ID = 'lumiverse_suite.lorebook.open_enhanced'
 const ENHANCED_WORKSPACE_SURFACE_ID = 'lorebook.enhanced.workspace'
 const HOST_CONTRACT_VERSION = 1
 
+/**
+ * Core-path layout for the in-page root. The selector names only that root: the table
+ * and editor boxes carry the same ownership attribute, so a bare attribute selector
+ * would also turn them into grids and squeeze the surfaces inside.
+ */
 const MODULE_STYLES = String.raw`
-[data-lumiverse-module="lorebook_workspace"]{box-sizing:border-box;color:var(--lumiverse-text,inherit);display:grid;gap:12px;grid-template-columns:minmax(12rem,.8fr) minmax(18rem,1.2fr);min-height:0;min-width:0}
-[data-lumiverse-module="lorebook_workspace"] [data-lumiverse-lorebook-table],
-[data-lumiverse-module="lorebook_workspace"] [data-lumiverse-lorebook-editor]{min-width:0;min-height:0}
-@media (max-width:720px){[data-lumiverse-module="lorebook_workspace"]{grid-template-columns:1fr}}
+[data-lumiverse-module="lorebook_workspace"][data-lumiverse-lorebook-workspace="true"]{box-sizing:border-box;color:var(--lumiverse-text,inherit);display:grid;gap:12px;grid-template-columns:minmax(12rem,.8fr) minmax(18rem,1.2fr);min-height:0;min-width:0}
+[data-lumiverse-module="lorebook_workspace"][data-lumiverse-lorebook-workspace="true"]>[data-lumiverse-lorebook-table],
+[data-lumiverse-module="lorebook_workspace"][data-lumiverse-lorebook-workspace="true"]>[data-lumiverse-lorebook-editor]{min-width:0;min-height:0}
+@media (max-width:720px){[data-lumiverse-module="lorebook_workspace"][data-lumiverse-lorebook-workspace="true"]{grid-template-columns:1fr}}
 `
 
 type JsonRecord = Record<string, unknown>
@@ -83,7 +105,9 @@ function extensionUuid(context: SuiteModuleContext): string | undefined {
 
 function markOwned(node: HTMLElement, installedUuid: string | undefined): void {
   node.setAttribute('data-lumiverse-module', MODULE_ID)
+  node.setAttribute('data-spindle-ext-id', SUITE_OWNER_ID)
   if (!installedUuid) return
+  // `data-spindle-ext` keeps the installation UUID: the host and the lifecycle tests key ownership on it.
   node.setAttribute('data-spindle-extension-root', installedUuid)
   node.setAttribute('data-spindle-ext', installedUuid)
   node.setAttribute('data-lumiverse-installed-uuid', installedUuid)
@@ -153,11 +177,17 @@ export function createLorebookWorkspaceModule(): SuiteModule {
   let activeRoot: HTMLElement | undefined
   let tableTarget: HTMLElement | undefined
   let editorTarget: HTMLElement | undefined
-  let tableHandle: SurfaceHandle | undefined
-  let editorHandle: SurfaceHandle | undefined
+  let tableHandle: FallbackSurface | undefined
+  let editorHandle: FallbackSurface | undefined
   let selectedId: string | undefined
   let activeDisposers: Array<() => void> = []
   let stylesActive = false
+  let moduleStyleDispose: (() => void) | undefined
+  let suiteStyleDispose: (() => void) | undefined
+  let renderer: LorebookWorkspaceRenderer = DEFAULT_LOREBOOK_WORKSPACE_RENDERER
+  let stopRendererWatch: (() => void) | undefined
+  let permissionBroker: PermissionBroker | undefined
+  let inPageSession: SuiteSession | undefined
   let editorPermission: 'unknown' | 'granted' | 'denied' = 'unknown'
   let pendingPermission: Promise<boolean> | undefined
   let hostWorkspaces: HostWorkspace[] = []
@@ -181,6 +211,8 @@ export function createLorebookWorkspaceModule(): SuiteModule {
     for (const dispose of activeDisposers.splice(0).reverse()) {
       try { dispose() } catch { /* cleanup is best effort */ }
     }
+    try { inPageSession?.dispose() } catch { /* best effort */ }
+    inPageSession = undefined
     tableHandle = undefined
     editorHandle = undefined
     tableTarget = undefined
@@ -188,9 +220,57 @@ export function createLorebookWorkspaceModule(): SuiteModule {
     try { activeRoot?.remove() } catch { /* no-op */ }
     activeRoot = undefined
     if (stylesActive) {
-      try { context?.styles.clear() } catch { /* no-op */ }
+      // Dispose only this module's own sheet: a shared `clear()` would also drop the suite sheet.
+      try { moduleStyleDispose?.() } catch { /* no-op */ }
+      moduleStyleDispose = undefined
       stylesActive = false
     }
+  }
+
+  const ensureWorldBooksPermission = (activationContext: SuiteModuleContext): Promise<boolean> => {
+    permissionBroker ??= new PermissionBroker(activationContext.host)
+    return permissionBroker.ensure('world_books', 'show and edit world-book entries in Lorebook Workspace')
+  }
+
+  const ensureSuiteStyles = (activationContext: SuiteModuleContext): void => {
+    if (suiteStyleDispose) return
+    suiteStyleDispose = activationContext.styles.add(SUITE_STYLES, { scope: 'global' })
+  }
+
+  const createSuiteSessionFor = (
+    activationContext: SuiteModuleContext,
+    doc: Document,
+    bookId: string | null,
+  ): SuiteSession => createSuiteSession({
+    doc,
+    api: createWorkspaceApi({
+      worldBooks: activationContext.host.worldBooks,
+      tokens: activationContext.host.tokens,
+    }),
+    ensurePermission: () => ensureWorldBooksPermission(activationContext),
+    bookId,
+    onBookChange: nextBookId => onSuiteBookChange(nextBookId),
+  })
+
+  /** Core editor for one entry; suite editor when the in-page session is live. Mounts lazily on the core path. */
+  const createEditorSurface = (
+    activationContext: SuiteModuleContext,
+    target: HTMLElement,
+    props: SurfaceProps,
+  ): FallbackSurface => {
+    const session = renderer === 'suite' ? inPageSession : undefined
+    const mountHostSurface = activationContext.host.components.mountHostSurface
+    return createFallbackSurface({
+      label: 'the entry editor',
+      target,
+      props,
+      suite: session ? mountTarget => session.mountEditor(mountTarget) : undefined,
+      core: (mountTarget, mountProps) => {
+        if (typeof mountProps.entryId !== 'string' || typeof mountHostSurface !== 'function') return undefined
+        const mounted = mountHostSurface(mountTarget, EDITOR_SURFACE_ID, toHostSurfaceProps(mountProps))
+        return isRecord(mounted) ? mounted as SurfaceLike : undefined
+      },
+    })
   }
 
   const closeHostWorkspace = (workspace: HostWorkspace): void => {
@@ -312,15 +392,49 @@ export function createLorebookWorkspaceModule(): SuiteModule {
           markOwned(target, extensionUuid(activationContext))
           app.root.append(target)
         }
+        const overlayRoot: HTMLElement | undefined = app?.root
+        // Suite mode keeps the full-screen overlay hidden until the workspace opens.
+        if (overlayRoot && renderer === 'suite') overlayRoot.hidden = true
+        const surfaceMode = surfaceId === HALF_WORKSPACE_SURFACE_ID ? 'half' : 'enhanced'
+        const initialProps: SurfaceProps = {
+          contractVersion: HOST_CONTRACT_VERSION,
+          ownerToken,
+          generation: 0,
+          capabilities: ['close'],
+          state: { open: false, bookId: null, entryId: null, invocationId: null, source: 'entry_table' satisfies LorebookActionSource },
+        }
+        const handle = createFallbackSurface({
+          label: surfaceId,
+          target,
+          props: initialProps,
+          suite: renderer === 'suite'
+            ? mountTarget => {
+                ensureSuiteStyles(activationContext)
+                const doc = ownerDocumentOf(mountTarget)
+                return createSuiteHostWorkspace({
+                  target: mountTarget,
+                  mode: surfaceMode,
+                  createSession: bookId => {
+                    if (!doc) throw new Error('LOREBOOK_WORKSPACE_DOCUMENT_UNAVAILABLE')
+                    return createSuiteSessionFor(activationContext, doc, bookId)
+                  },
+                  onOpenFull: surfaceId === HALF_WORKSPACE_SURFACE_ID
+                    ? (bookId, entryId) => openEnhancedFromHalf(bookId, entryId)
+                    : undefined,
+                  onBookChange: bookId => onSuiteBookChange(bookId),
+                  setVisible: overlayRoot ? visible => { overlayRoot.hidden = !visible } : undefined,
+                })
+              }
+            : undefined,
+          onCoreFallback: overlayRoot ? () => { overlayRoot.hidden = false } : undefined,
+          core: (mountTarget, mountProps) => {
+            const mounted = surfaces.mountHostSurface(mountTarget, surfaceId, toHostSurfaceProps(mountProps))
+            return mounted as SurfaceLike
+          },
+        })
         const workspace: HostWorkspace = {
           surfaceId,
-          handle: surfaces.mountHostSurface(target, surfaceId, {
-            contractVersion: HOST_CONTRACT_VERSION,
-            ownerToken,
-            generation: 0,
-            capabilities: ['close'],
-              state: { open: false, bookId: null, entryId: null, invocationId: null, source: 'entry_table' satisfies LorebookActionSource },
-          }) as SurfaceHandle,
+          handle,
           ownerToken,
           generation: 0,
           invocation: 0,
@@ -445,10 +559,7 @@ export function createLorebookWorkspaceModule(): SuiteModule {
 
     const request = (async () => {
       try {
-        const granted = await new PermissionBroker(activationContext.host).ensure(
-          'world_books',
-          'edit world-book entries in Lorebook Workspace',
-        )
+        const granted = await ensureWorldBooksPermission(activationContext)
         if (!isCurrent(expectedGeneration, activationContext)) return false
         editorPermission = granted ? 'granted' : 'denied'
         return granted
@@ -472,12 +583,11 @@ export function createLorebookWorkspaceModule(): SuiteModule {
     if (!await ensureEditorPermission(activationContext, expectedGeneration)) return
     if (!isCurrent(expectedGeneration, activationContext) || !selectedId || !current.bookId) return
     const target = editorTarget
-    const mountHostSurface = activationContext.host.components.mountHostSurface
-    if (!target || typeof mountHostSurface !== 'function') return
+    if (!target) return
 
     const bookId = current.bookId
     const entryId = selectedId
-    if (editorHandle?.update) {
+    if (editorHandle) {
       try {
         editorHandle.update({ bookId, entryId, density: current.density })
         return
@@ -487,16 +597,10 @@ export function createLorebookWorkspaceModule(): SuiteModule {
     }
 
     try {
-      const mounted = mountHostSurface(target, EDITOR_SURFACE_ID, {
-        bookId,
-        entryId,
-        density: current.density,
-      })
-      if (!isRecord(mounted)) return
-      const handle = mounted as SurfaceHandle
+      const handle = createEditorSurface(activationContext, target, { bookId, entryId, density: current.density })
       editorHandle = handle
       activeDisposers.push(() => {
-        try { handle.destroy?.() } catch { /* no-op */ }
+        try { handle.destroy() } catch { /* no-op */ }
       })
     } catch {
       editorHandle = undefined
@@ -539,9 +643,11 @@ export function createLorebookWorkspaceModule(): SuiteModule {
     root.dataset.lumiverseLorebookWorkspace = 'true'
     const table = doc.createElement('div')
     table.dataset.lumiverseLorebookTable = 'true'
+    table.className = 'lw-pane lw-pane-table'
     markOwned(table, extensionUuid(activationContext))
     const editor = doc.createElement('div')
     editor.dataset.lumiverseLorebookEditor = 'true'
+    editor.className = 'lw-pane lw-pane-editor'
     markOwned(editor, extensionUuid(activationContext))
     root.append(table, editor)
     mountPoint.append(root)
@@ -550,24 +656,45 @@ export function createLorebookWorkspaceModule(): SuiteModule {
     editorTarget = editor
 
     try {
-      if (!stylesActive) {
-        activationContext.styles.add(MODULE_STYLES, { scope: 'root' })
+      const bookId = current.bookId
+      const session = renderer === 'suite' ? createSuiteSessionFor(activationContext, doc, bookId) : undefined
+      if (session) {
+        // Suite path: the layout comes from the suite sheet, added through the module's styles API at mount time.
+        root.classList.add('lw-suite', 'lw-inpage')
+        ensureSuiteStyles(activationContext)
+      } else if (!stylesActive) {
+        moduleStyleDispose = activationContext.styles.add(MODULE_STYLES, { scope: 'global' })
         stylesActive = true
       }
-      const mountedTable = surfaces.mountHostSurface(table, TABLE_SURFACE_ID, {
-        bookId: current.bookId,
+      inPageSession = session
+      if (session) void session.start()
+      const tableSurface = createFallbackSurface({
+        label: 'the entry table',
+        target: table,
+        props: { bookId },
+        suite: session ? mountTarget => session.mountTable(mountTarget) : undefined,
+        core: (mountTarget, mountProps) => {
+          const mounted = surfaces.mountHostSurface(mountTarget, TABLE_SURFACE_ID, toHostSurfaceProps(mountProps))
+          if (!isRecord(mounted)) throw new Error('WORLD_BOOK_TABLE_SURFACE_UNAVAILABLE')
+          return mounted as SurfaceLike
+        },
       })
-      if (!isRecord(mountedTable)) throw new Error('WORLD_BOOK_TABLE_SURFACE_UNAVAILABLE')
-      const handle = mountedTable as SurfaceHandle
-      tableHandle = handle
+      tableHandle = tableSurface
       activeDisposers.push(() => {
-        try { handle.destroy?.() } catch { /* no-op */ }
+        try { tableSurface.destroy() } catch { /* no-op */ }
       })
-      const unsubscribe = handle.on?.(
+      activeDisposers.push(tableSurface.on(
         'select',
         payload => handleSelection(payload, activationContext, expectedGeneration),
-      )
-      if (unsubscribe) activeDisposers.push(unsubscribe)
+      ))
+      if (session) {
+        // The suite editor mounts eagerly so the in-page pane is never empty; the core editor stays lazy.
+        const eagerEditor = createEditorSurface(activationContext, editor, { bookId })
+        editorHandle = eagerEditor
+        activeDisposers.push(() => {
+          try { eagerEditor.destroy() } catch { /* no-op */ }
+        })
+      }
     } catch {
       disposeActive()
     }
@@ -611,6 +738,33 @@ export function createLorebookWorkspaceModule(): SuiteModule {
     updateSurfaceProps()
   }
 
+  /** A book picked inside a suite surface follows the same path as a bus book selection. */
+  const onSuiteBookChange = (bookId: string): void => {
+    if (!running || !current.enabled || current.bookId === bookId) return
+    applyBookSelection({ bookId, density: current.density })
+  }
+
+  /** Full-screen from the half workspace: switch book if needed, then open the enhanced surface on the same entry. */
+  const openEnhancedFromHalf = (bookId: string | null, entryId: string | null): void => {
+    if (!bookId || !running || !current.enabled) return
+    if (bookId !== current.bookId) applyBookSelection({ bookId, density: current.density })
+    openHostWorkspace(ENHANCED_WORKSPACE_SURFACE_ID, entryId, 'half_editor')
+  }
+
+  /** Switches renderer at runtime by rebuilding the presentation; actions and settings stay as they are. */
+  const applyRenderer = (value: unknown): void => {
+    const next = normalizeLorebookWorkspaceRenderer(value)
+    if (next === renderer) return
+    renderer = next
+    if (!running || !context) return
+    disposeHostWorkspaces()
+    disposeActive()
+    if (current.enabled) {
+      installHostWorkspaces(context)
+      activate()
+    }
+  }
+
   const loadSettings = async (settingsApi: SuiteSettingsAPI): Promise<{ saved: unknown; settings: LorebookWorkspaceSettings }> => {
     const saved = await settingsApi.get<unknown>(LOREBOOK_WORKSPACE_SETTINGS_KEY)
     return {
@@ -645,6 +799,14 @@ export function createLorebookWorkspaceModule(): SuiteModule {
             return
           }
         }
+        // An unset renderer is the core default; the value is read but never written back.
+        renderer = normalizeLorebookWorkspaceRenderer(
+          await settingsApi.get<unknown>(LOREBOOK_WORKSPACE_RENDERER_SETTINGS_KEY),
+        )
+        if (startGeneration !== lifecycleGeneration || context !== nextContext) {
+          starting = false
+          return
+        }
       } catch (error) {
         if (startGeneration === lifecycleGeneration && context === nextContext) {
           starting = false
@@ -657,6 +819,7 @@ export function createLorebookWorkspaceModule(): SuiteModule {
       running = true
       starting = false
       stopSettingsWatch = settingsApi.watch<unknown>(LOREBOOK_WORKSPACE_SETTINGS_KEY, applySettings)
+      stopRendererWatch = settingsApi.watch<unknown>(LOREBOOK_WORKSPACE_RENDERER_SETTINGS_KEY, applyRenderer)
       stopBusListener = nextContext.bus?.on(BOOK_SELECTED_EVENT, applyBookSelection)
       if (current.enabled) {
         installHostWorkspaces(nextContext)
@@ -675,9 +838,14 @@ export function createLorebookWorkspaceModule(): SuiteModule {
       disposeHostWorkspaces()
       stopSettingsWatch?.()
       stopSettingsWatch = undefined
+      stopRendererWatch?.()
+      stopRendererWatch = undefined
       stopBusListener?.()
       stopBusListener = undefined
       disposeActive()
+      try { suiteStyleDispose?.() } catch { /* no-op */ }
+      suiteStyleDispose = undefined
+      permissionBroker = undefined
       settings = undefined
       context = undefined
     },

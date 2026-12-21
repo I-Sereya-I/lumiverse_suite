@@ -21,6 +21,17 @@ describe('quick toolbar host-surface catalog', () => {
     expect(surfaces).toEqual(before)
   })
 
+  test('skips live host surfaces with a missing label instead of throwing', () => {
+    const surfaces = [
+      { kind: 'ext_command', id: 'ext-cmd-x-y', label: undefined, keywords: ['extension', undefined] },
+      { kind: 'command', id: 'ok', label: 'OK', description: 42, keywords: ['a', null] },
+    ] as unknown as Parameters<typeof normalizeHostSurfaceCatalog>[0]
+    const catalog = normalizeHostSurfaceCatalog(surfaces)
+    expect(catalog.map((entry) => entry.id)).toEqual(['ok'])
+    expect(catalog[0]?.keywords).toEqual(['a'])
+    expect(catalog[0]?.description).toBeUndefined()
+  })
+
   test('searches all terms and keeps stable catalog order', () => {
     const catalog = normalizeHostSurfaceCatalog([
       { kind: 'command', id: 'first', label: 'Alpha', description: 'Open notes', keywords: ['quick'] },

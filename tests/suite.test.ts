@@ -153,7 +153,7 @@ function module(id: ModuleId, calls: string[]): SuiteModule {
 }
 
 describe('Lumiverse Suite runtime', () => {
-  test('publishes the fixed ten-module registry', () => {
+  test('publishes the fixed eleven-module registry', () => {
     expect(MODULE_IDS).toEqual([
       'chat_controls',
       'quick_toolbar',
@@ -165,6 +165,7 @@ describe('Lumiverse Suite runtime', () => {
       'lorebook_token_counts',
       'lorebook_workspace',
       'homepage_library',
+      'portrait_studio',
     ])
   })
 
